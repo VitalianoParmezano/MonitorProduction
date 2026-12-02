@@ -1,231 +1,563 @@
 # База даних Monitor Production
 
-Опис структури PostgreSQL 16: таблиці, поля, зв'язки та правила. Схема з чотирьох таблиць. Файл схеми: `db/init/01_schema.sql`.
+Опис структури PostgreSQL 16: таблиці, поля, зв'язки, представлення та правила. Схема з восьми таблиць і двох представлень (розрахунок придатності та прогрес світильника). Файли ініціалізації: `db/init/01_schema.sql`, `02_reference.sql`, `03_roles.sh`. Цей файл є єдиним джерелом правди про таблиці й поля; `README.md` описує поведінку системи.
 
 ## Зміст
 
-1. [Загальна ідея](#1-загальна-ідея)
-2. [Схема зв'язків](#2-схема-звязків)
-3. [SQL схеми](#3-sql-схеми)
-4. [Таблиця products](#4-таблиця-products)
-5. [Таблиця batches](#5-таблиця-batches)
-6. [Таблиця units](#6-таблиця-units)
-7. [Таблиця results](#7-таблиця-results)
-8. [Що не зберігається в БД](#8-що-не-зберігається-в-бд)
-9. [Типові запити](#9-типові-запити)
-10. [Принципи](#10-принципи)
+1. [Глосарій](#1-глосарій)
+2. [Загальна ідея і правила](#2-загальна-ідея-і-правила)
+3. [Схема зв'язків](#3-схема-звязків)
+4. [SQL схеми (`01_schema.sql`)](#4-sql-схеми-01_schemasql)
+5. [Довідники й фіксовані id (`02_reference.sql`)](#5-довідники-й-фіксовані-id-02_referencesql)
+6. [Таблиці й поля](#6-таблиці-й-поля)
+7. [Представлення](#7-представлення)
+8. [Хто що перевіряє](#8-хто-що-перевіряє)
+9. [Що не зберігається в БД](#9-що-не-зберігається-в-бд)
+10. [Типові запити](#10-типові-запити)
+11. [Принципи й ініціалізація](#11-принципи-й-ініціалізація)
 
 ---
 
-## 1. Загальна ідея
+## 1. Глосарій
 
-Модель продукції має партії, у партії є світильники, у кожного світильника до чотирьох результатів (по одному на робоче місце).
+Слова в документації й імена в БД та коді:
 
-Ключові правила:
+| В документації | В БД і коді | Що це |
+|----------------|-------------|-------|
+| **Технологічний процес** | таблиця `tech_process` | впорядкований список техоперацій моделі |
+| **Техоперація** | таблиця `tech_operation` | один вид роботи: «Опір ізоляції», «Програмування драйвера» |
+| **Тех характеристика** | таблиця `tech_characteristics` | що саме записується в техоперації: число (з одиницею), штрихкод, фото |
+| **Норма** | таблиця `product_limits` | межі (мін і/або макс) моделі для числової характеристики |
+| **Результат** | таблиця `results` | один записаний результат світильника по характеристиці |
+| **Вердикт** | представлення `unit_verdicts` | «в нормі / поза нормою» для числових результатів |
 
-- Кожен запис має власний числовий `id`, штрихкод це окреме поле з `UNIQUE`.
-- Граничні значення опорів лежать у моделі (`products`) і однакові для всіх партій цієї моделі.
-- На кожен етап світильника один результат: повторний запис просто перезаписує його. Історії і лічильників спроб немає, пояснення пишуться в `units.notes`.
-- Придатність («ок / не ок») не зберігається: веб-інтерфейс щоразу порівнює виміряне значення з лімітами моделі.
+Старі назви («ланцюжок», «техпроцес», «параметр», `steps`, `step_parameters`, `product_steps`) більше не використовуються.
+
+## 2. Загальна ідея і правила
+
+Модель продукції має технологічний процес (список техоперацій), у кожної техоперації є характеристики, партії випускають світильники моделі, а результати кожного світильника лежать рядками: один рядок на одну характеристику.
+
+- Кожен запис має власний числовий `id`. Штрихкод світильника це окреме поле з `UNIQUE`.
+- **Результат це або число, або текст.** У `results` завжди заповнено рівно одне з двох полів (`value_number` або `value_text`), друге `NULL`. Текст це штрихкод драйвера або шлях до фото.
+- **Норми належать моделі і лежать окремою таблицею рядків**, а не колонками. Нова характеристика отримує норму без зміни схеми.
+- **Придатність не зберігається.** Правило «в нормі / поза нормою» живе в одному місці, у представленні `unit_verdicts`. Зміна норми моделі одразу переоцінює всі світильники моделі, і старі теж.
+- **База даних записує навіть неправильні значення** (наприклад, значення 5000 там, де чекали 500): світильник просто покажеться проблемним. Єдине, що база не приймає, це значення, які ламають порівняння (`NaN`, `Infinity`, від'ємні), текст замість числа в одному полі та порушення унікальності. Докладно в розділі 8.
+- На кожну характеристику світильника один результат: повторний запис перезаписує його. Історії і лічильників спроб немає, пояснення пишуться в `units.notes`.
 - Відкрита партія (`status = 'open'`) може бути лише одна або жодної, це гарантує сама БД.
+- Технологічний процес **належить моделі** і в партію не копіюється: зміна процесу діє на всі партії моделі, у тому числі закриті.
+- Таблиці робочих місць немає. Оператор вибирає техоперацію напряму (README).
 
-## 2. Схема зв'язків
+## 3. Схема зв'язків
 
 ```
-products 1──N batches 1──N units 1──(до 4)── results
- модель +      партія      світильник          етапи 1..4
- ліміти
+tech_operation 1──N tech_characteristics
+tech_operation 1──N tech_process N──1 products 1──N batches 1──N units 1──N results N──1 tech_characteristics
+products 1──N product_limits N──1 tech_characteristics
 ```
 
-- `batches.product_id` → `products.id`
-- `units.batch_id` → `batches.id`
-- `results.unit_id` → `units.id` (при видаленні світильника його результати видаляються)
+- `tech_characteristics.id_tech_operation` → `tech_operation.id` (при видаленні техоперації її характеристики видаляються, якщо на них немає результатів чи норм)
+- `product_limits.id_product` → `products.id` (при видаленні моделі її норми видаляються), `.id_characteristic` → `tech_characteristics.id`
+- `tech_process.id_product` → `products.id` (при видаленні моделі її процес видаляється), `.id_tech_operation` → `tech_operation.id`
+- `batches.id_product` → `products.id`
+- `units.id_batch` → `batches.id`
+- `results.id_unit` → `units.id` (при видаленні світильника його результати видаляються), `.id_characteristic` → `tech_characteristics.id`
 
-Модель світильника береться через партію: `units → batches → products`. Окремого `product_id` у `units` немає.
+Модель світильника береться через партію: `units → batches → products`. Окремого `id_product` у `units` немає.
 
-## 3. SQL схеми
+## 4. SQL схеми (`01_schema.sql`)
 
 ```sql
-CREATE TABLE products (
-    id                  BIGSERIAL PRIMARY KEY,
-    name                TEXT NOT NULL,
-    insulation_min_mohm NUMERIC NOT NULL CHECK (insulation_min_mohm > 0),
-    earth_max_ohm       NUMERIC NOT NULL CHECK (earth_max_ohm > 0),
-    datasheet_path      TEXT
+-- 1. Техоперація: вид роботи («Опір ізоляції», «Програмування драйвера», ...)
+CREATE TABLE tech_operation (
+    id   BIGSERIAL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
 );
 
+-- 2. Тех характеристики: що саме записується в техоперації
+CREATE TABLE tech_characteristics (
+    id                BIGSERIAL PRIMARY KEY,
+    id_tech_operation BIGINT NOT NULL REFERENCES tech_operation(id) ON DELETE CASCADE,
+    name              TEXT NOT NULL,   -- «Опір ізоляції», «Струм», «Фото»
+    unit              TEXT,            -- «МОм», «А»; NULL для тексту (штрихкод драйвера, фото)
+    UNIQUE (id_tech_operation, name)
+);
+
+-- 3. Моделі
+CREATE TABLE products (
+    id             BIGSERIAL PRIMARY KEY,
+    name           TEXT NOT NULL UNIQUE,
+    datasheet_path TEXT
+);
+
+-- 4. Норми моделі: одна межа або обидві
+CREATE TABLE product_limits (
+    id                BIGSERIAL PRIMARY KEY,
+    id_product        BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    id_characteristic BIGINT NOT NULL REFERENCES tech_characteristics(id),
+    min_value         NUMERIC CHECK (min_value IS NULL OR (min_value >= 0 AND min_value < 'Infinity'::numeric)),
+    max_value         NUMERIC CHECK (max_value IS NULL OR (max_value >= 0 AND max_value < 'Infinity'::numeric)),
+    UNIQUE (id_product, id_characteristic)
+);
+
+-- 5. Технологічний процес моделі: впорядкований список техоперацій
+CREATE TABLE tech_process (
+    id_product        BIGINT   NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    id_tech_operation BIGINT   NOT NULL REFERENCES tech_operation(id),
+    position          SMALLINT NOT NULL CHECK (position > 0),
+    PRIMARY KEY (id_product, id_tech_operation),
+    UNIQUE (id_product, position)
+);
+
+-- 6. Партії (замовлення)
 CREATE TABLE batches (
     id          BIGSERIAL PRIMARY KEY,
-    product_id  BIGINT NOT NULL REFERENCES products(id),
+    name        TEXT NOT NULL,
+    id_product  BIGINT NOT NULL REFERENCES products(id),
     planned_qty INT NOT NULL CHECK (planned_qty >= 0),
-    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+    status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
     notes       TEXT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- не більше однієї відкритої партії
+-- не більше однієї відкритої партії одночасно
 CREATE UNIQUE INDEX one_open_batch ON batches ((true)) WHERE status = 'open';
 
+-- 7. Фізичні світильники
 CREATE TABLE units (
-    id             BIGSERIAL PRIMARY KEY,
-    barcode        TEXT NOT NULL UNIQUE,
-    barcode_driver TEXT UNIQUE,           -- NULL, якщо драйвер перенесено на інший світильник
-    batch_id       BIGINT NOT NULL REFERENCES batches(id),
-    notes          TEXT,
-    photo_path     TEXT,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+    id         BIGSERIAL PRIMARY KEY,
+    barcode    TEXT NOT NULL UNIQUE,
+    id_batch   BIGINT NOT NULL REFERENCES batches(id),
+    notes      TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX units_batch_idx ON units(batch_id);
+CREATE INDEX units_batch_idx ON units(id_batch);
 
+-- 8. Результати: один рядок на (світильник, характеристика)
 CREATE TABLE results (
-    unit_id   BIGINT   NOT NULL REFERENCES units(id) ON DELETE CASCADE,
-    stage     SMALLINT NOT NULL CHECK (stage BETWEEN 1 AND 4),
-    value     NUMERIC,    -- етап 2: МОм, етап 3: Ом, інакше NULL
-    data      JSONB,      -- етап 4: електричні параметри, поки NULL (див. README, розділ 11)
-    tested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (unit_id, stage)
+    id                BIGSERIAL PRIMARY KEY,
+    id_unit           BIGINT NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+    id_characteristic BIGINT NOT NULL REFERENCES tech_characteristics(id),
+    value_number      NUMERIC CHECK (value_number IS NULL OR (value_number >= 0 AND value_number < 'Infinity'::numeric)),
+    value_text        TEXT,                    -- штрихкод драйвера, шлях до фото
+    tested_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (id_unit, id_characteristic),
+    UNIQUE (id_characteristic, value_text),    -- один штрихкод драйвера не може бути в двох світильниках
+    CHECK ((value_number IS NULL) <> (value_text IS NULL))   -- рівно одне з двох
 );
+
+-- Вердикт «в нормі / поза нормою»: єдине місце правила.
+-- Рядки лише для числових результатів. is_ok = NULL, якщо норму не задано.
+CREATE VIEW unit_verdicts AS
+SELECT r.id_unit, u.barcode, u.id_batch, b.id_product,
+       c.id_tech_operation, r.id_characteristic,
+       c.name AS characteristic_name, c.unit,
+       r.value_number AS value, pl.min_value, pl.max_value,
+       CASE WHEN pl.id IS NULL OR (pl.min_value IS NULL AND pl.max_value IS NULL) THEN NULL
+            ELSE (pl.min_value IS NULL OR r.value_number >= pl.min_value)
+             AND (pl.max_value IS NULL OR r.value_number <= pl.max_value)
+       END AS is_ok,
+       r.tested_at
+FROM results r
+JOIN units u                 ON u.id = r.id_unit
+JOIN batches b               ON b.id = u.id_batch
+JOIN tech_characteristics c  ON c.id = r.id_characteristic
+LEFT JOIN product_limits pl  ON pl.id_product = b.id_product AND pl.id_characteristic = r.id_characteristic
+WHERE r.value_number IS NOT NULL;
+
+-- Прогрес світильника: «готово» і «є брак».
+-- Готово = є результат останньої техоперації технологічного процесу моделі.
+CREATE VIEW unit_progress AS
+SELECT u.id AS id_unit, u.id_batch, b.id_product,
+       EXISTS (
+           SELECT 1
+           FROM (SELECT tp.id_tech_operation
+                 FROM tech_process tp
+                 WHERE tp.id_product = b.id_product
+                 ORDER BY tp.position DESC
+                 LIMIT 1) last_op
+           JOIN tech_characteristics c ON c.id_tech_operation = last_op.id_tech_operation
+           JOIN results r              ON r.id_characteristic = c.id AND r.id_unit = u.id
+       ) AS is_done,
+       EXISTS (SELECT 1 FROM unit_verdicts v
+               WHERE v.id_unit = u.id AND v.is_ok IS FALSE) AS has_defect
+FROM units u
+JOIN batches b ON b.id = u.id_batch;
 ```
 
-## 4. Таблиця products
+## 5. Довідники й фіксовані id (`02_reference.sql`)
 
-Модель (тип) світильника з її граничними значеннями. Довідник, змінюється рідко. Артикула немає.
-
-| Поле | Тип | Обов'язкове | Призначення |
-|------|-----|-------------|-------------|
-| `id` | BIGSERIAL, PK | так | Внутрішній номер моделі. Не змінюється, на нього посилаються партії. |
-| `name` | TEXT | так | Назва моделі для людей, наприклад «Світильник LED-40». |
-| `insulation_min_mohm` | NUMERIC, > 0 | так | Гранична норма ізоляції в МОм. Чим більше, тим краще: у нормі, якщо `значення >= insulation_min_mohm`. |
-| `earth_max_ohm` | NUMERIC, > 0 | так | Гранична норма заземлення в Ом. Чим менше, тим краще: у нормі, якщо `значення <= earth_max_ohm`. |
-| `datasheet_path` | TEXT | ні | Шлях до PDF з описом моделі відносно `uploads/datasheets/`. Порожнє, якщо файл не завантажено. |
-
-Ліміти статичні для моделі. Якщо їх змінити, веб-інтерфейс порівнюватиме виміряні значення вже з новими, і оцінка зміниться для всіх світильників цієї моделі, у тому числі старих.
-
-## 5. Таблиця batches
-
-Партія: група світильників однієї моделі з планом. Коду чи номера, який вводять вручну, немає: партію ідентифікує `id`, в інтерфейсі «Партія №{id}».
-
-| Поле | Тип | Обов'язкове | Призначення |
-|------|-----|-------------|-------------|
-| `id` | BIGSERIAL, PK | так | Автоматично згенерований номер партії. |
-| `product_id` | BIGINT, FK → products | так | Модель світильників у партії. Одна партія це одна модель. Від неї беруться граничні значення. |
-| `planned_qty` | INT, ≥ 0 | так | План: скільки світильників планується виготовити. Нічого не блокує, може змінюватися в будь-який момент. |
-| `status` | TEXT | так | `open` (поточна, місце 1 приймає нові світильники) або `closed`. За замовчуванням `open`. |
-| `notes` | TEXT | ні | Вільні примітки до партії. |
-| `created_at` | TIMESTAMPTZ | так | Коли партію створено. Ставить БД. |
-
-### Одна відкрита партія
-
-Гарантує часткове унікальне обмеження `one_open_batch`: БД не дасть мати дві відкриті партії навіть при одночасних запитах. Усі зміни стану йдуть через транзакцію:
+Код системи розпізнає характеристики по **числовому id**, тому початкові довідники вставляються з **явними id**, а після цього лічильники підтягуються. Інакше нові рядки, додані адміном, могли б отримати зайнятий id.
 
 ```sql
--- відкрити нову партію
-UPDATE batches SET status = 'closed' WHERE status = 'open';
-INSERT INTO batches (product_id, planned_qty) VALUES (%s, %s) RETURNING id;
+INSERT INTO tech_operation (id, name) VALUES
+    (1, 'Програмування драйвера'),
+    (2, 'Опір ізоляції'),
+    (3, 'Опір заземлення'),
+    (4, 'Перевірка роботоздатності');
 
--- зробити поточною одну з попередніх
-UPDATE batches SET status = 'closed' WHERE status = 'open' AND id <> %s;
-UPDATE batches SET status = 'open' WHERE id = %s;
+INSERT INTO tech_characteristics (id, id_tech_operation, name, unit) VALUES
+    (1, 1, 'Штрихкод драйвера', NULL),
+    (2, 2, 'Опір ізоляції',     'МОм'),
+    (3, 3, 'Опір заземлення',   'Ом'),
+    (4, 4, 'Фото',              NULL);
 
--- закрити поточну (відкритих тоді немає зовсім)
-UPDATE batches SET status = 'closed' WHERE status = 'open';
+SELECT setval(pg_get_serial_sequence('tech_operation', 'id'),        (SELECT max(id) FROM tech_operation));
+SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max(id) FROM tech_characteristics));
 ```
 
-Якщо два запити відкривають партію одночасно, один із них отримає порушення унікальності, бекенд перетворює його на 409.
+Правила:
 
-## 6. Таблиця units
+- **Ці рядки не видаляються й не перестворюються**, і їхні id не змінюються: на них посилається код.
+- Код тримає константами: характеристика **1** (штрихкод драйвера) і характеристика **4** (фото). Будь-яка інша характеристика з заповненим `unit` обробляється як число (поле введення числа).
+- Нові характеристики й техоперації додаються без зміни коду, якщо це числа (їх id генерує БД). Для нового типу введення (штрихкод, камера) потрібна зміна коду.
+- Для майбутнього Zigbee2MQTT (смартметр) міграція додасть до техоперації 4 характеристики «Напруга» (В) і «Струм» (А) з id 5 і 6 (як рядки, схема не змінюється).
+
+## 6. Таблиці й поля
+
+### tech_operation
+
+Техоперація: один вид роботи.
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id` | BIGSERIAL, PK | так | Номер техоперації. Для початкових чотирьох зафіксований (розділ 5). |
+| `name` | TEXT, UNIQUE | так | Назва для екрана й адмінки. Можна змінювати. |
+
+### tech_characteristics
+
+Що саме записується в техоперації.
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id` | BIGSERIAL, PK | так | Номер характеристики. На неї посилаються результати й норми. Для початкових чотирьох зафіксований (розділ 5). |
+| `id_tech_operation` | BIGINT, FK | так | Техоперація, до якої належить характеристика. У техоперації може бути кілька характеристик (фото, напруга, струм). |
+| `name` | TEXT | так | Назва («Опір ізоляції», «Струм»). Унікальна в межах техоперації. |
+| `unit` | TEXT | ні | Одиниця виміру («МОм», «Ом», «В», «А»). Заповнена означає, що характеристика числова. `NULL` означає текст (штрихкод драйвера, фото). |
+
+### products
+
+Модель (тип) світильника.
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id` | BIGSERIAL, PK | так | Внутрішній номер моделі. |
+| `name` | TEXT, UNIQUE | так | Назва моделі, наприклад «Світильник LED-40». |
+| `datasheet_path` | TEXT | ні | Шлях до PDF з описом моделі відносно `uploads/datasheets/`. |
+
+### product_limits
+
+Норми моделі. Один рядок на пару «модель + числова характеристика».
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id` | BIGSERIAL, PK | так | Номер запису. |
+| `id_product` | BIGINT, FK | так | Модель. |
+| `id_characteristic` | BIGINT, FK | так | Числова характеристика, для якої задано норму. |
+| `min_value` | NUMERIC | ні | Нижня межа норми (включно): у нормі, якщо `значення >= min_value`. |
+| `max_value` | NUMERIC | ні | Верхня межа норми (включно): у нормі, якщо `значення <= max_value`. |
+
+- Задано лише `min_value`: перевіряється лише «не менше». Лише `max_value`: лише «не більше». Обидві: діапазон.
+- Якщо рядка немає, або обидві межі порожні, вердикт `is_ok = NULL` (інтерфейс показує «норму не задано»).
+- Норма не видаляється, коли техоперацію прибирають із процесу моделі: результати світильників продовжують коректно оцінюватися.
+- Норма має сенс лише для числових характеристик (з `unit`). Інтерфейс показує поля норм тільки для них.
+
+### tech_process
+
+Технологічний процес моделі: впорядкований список техоперацій. Один рядок означає «ця техоперація входить у процес моделі на такій позиції».
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id_product` | BIGINT, FK | так | Модель. Входить у первинний ключ. Видалення моделі видаляє її процес. |
+| `id_tech_operation` | BIGINT, FK | так | Техоперація. Входить у первинний ключ: техоперація входить у процес моделі не більше одного разу. |
+| `position` | SMALLINT, > 0 | так | Місце техоперації в списку: 1, 2, 3... Унікальне в межах моделі. |
+
+Правила:
+
+- **Номер не вводять руками, він дорівнює місцю в списку.** Бекенд зберігає список **цілком**: видаляє старі рядки й вставляє нові в одній транзакції (запит у розділі 10). Позиції ніколи не міняють окремим `UPDATE`, інакше `UNIQUE (id_product, position)` спрацює на проміжному стані.
+- Збережений процес не порожній (мінімум одна техоперація). Нова модель спершу не має жодної, і партію для неї створити не можна, поки процес не задано.
+- Зміна процесу діє одразу на всі партії моделі. Збережені результати не видаляються.
+- `position` визначає порядок відображення і те, яка техоперація **створює світильники** (перша) та яка вважається **останньою** («готово»).
+
+### batches
+
+Партія: група світильників однієї моделі з планом і назвою.
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id` | BIGSERIAL, PK | так | Автоматичний номер. В інтерфейсі «Партія №{id} — {name}». |
+| `name` | TEXT | так | Назва партії (наприклад, номер замовлення). Можна редагувати. |
+| `id_product` | BIGINT, FK | так | Модель світильників у партії. Одна партія це одна модель. |
+| `planned_qty` | INT, ≥ 0 | так | План: скільки світильників планується виготовити. Нічого не блокує, може змінюватися. |
+| `status` | TEXT | так | `open` (поточна) або `closed`. За замовчуванням `open`. |
+| `notes` | TEXT | ні | Вільні примітки. |
+| `created_at` | TIMESTAMPTZ | так | Коли партію створено. |
+
+Частковий унікальний індекс `one_open_batch` гарантує не більше однієї відкритої партії. Якщо два запити відкривають партію одночасно, один отримає порушення унікальності, бекенд повертає це як 409. Партії не видаляються.
+
+### units
 
 Один рядок на один фізичний світильник.
 
 | Поле | Тип | Обов'язкове | Призначення |
 |------|-----|-------------|-------------|
-| `id` | BIGSERIAL, PK | так | Внутрішній номер світильника. Не змінюється, навіть якщо штрихкод перегодом виправлять. |
-| `barcode` | TEXT, UNIQUE | так | Штрихкод світильника з наліпки. Унікальний, на ньому будується пошук (індекс створюється автоматично). Не первинний ключ: наліпку можуть передрукувати. |
-| `barcode_driver` | TEXT, UNIQUE | ні | Штрихкод драйвера в цьому світильнику. Унікальний. Остання операція головніша: якщо драйвер перенесли на інший світильник, у попереднього це поле стає `NULL` (а не нулі: два однакових нулі порушили б унікальність). |
-| `batch_id` | BIGINT, FK → batches | так | Партія світильника. Єдине місце, де записано, до якої партії він належить. Виставляється при створенні й надалі не змінюється. |
-| `notes` | TEXT | ні | Вільні примітки: що сталося при перевірці, чому переробляли. Єдине місце для пояснень, бо історії результатів немає. |
-| `photo_path` | TEXT | ні | Шлях до фото відносно `uploads/photos/`. Одне фото на світильник, нове замінює старе. Ім'я файлу це UUID. |
-| `created_at` | TIMESTAMPTZ | так | Час першого скану на місці 1. Ставить БД. |
+| `id` | BIGSERIAL, PK | так | Внутрішній номер. Не змінюється, навіть якщо штрихкод виправлять. |
+| `barcode` | TEXT, UNIQUE | так | Штрихкод світильника з наліпки. Унікальний, пошук іде по ньому. Створення світильника відбувається сканом цього штрихкоду на першій техоперації процесу. |
+| `id_batch` | BIGINT, FK | так | Партія світильника. Виставляється при створенні й не змінюється. |
+| `notes` | TEXT | ні | Вільні примітки: що сталося, чому переробляли. Єдине місце для пояснень, бо історії результатів немає. |
+| `created_at` | TIMESTAMPTZ | так | Час створення запису. |
 
-## 7. Таблиця results
+Штрихкод драйвера і фото в `units` **не лежать**: вони є результатами (`results`) відповідних характеристик.
 
-Результати чотирьох етапів. На кожен етап кожного світильника **не більше одного рядка** (первинний ключ складений: `unit_id + stage`).
+### results
+
+Один рядок на одну характеристику одного світильника.
 
 | Поле | Тип | Обов'язкове | Призначення |
 |------|-----|-------------|-------------|
-| `unit_id` | BIGINT, FK → units | так | Світильник, до якого належить результат. Входить у первинний ключ. |
-| `stage` | SMALLINT, 1..4 | так | Етап і водночас номер робочого місця. Входить у первинний ключ. |
-| `value` | NUMERIC | ні | Виміряне число. Для етапу 2 у МОм, для етапу 3 в Ом. Для етапів 1 і 4 порожнє. |
-| `data` | JSONB | ні | Електричні параметри етапу 4 (вольти, ампери). Поки джерело даних (Z2M) не підключене, порожнє. Орієнтовні ключі: `voltage_v`, `current_a`. |
-| `tested_at` | TIMESTAMPTZ | так | Час останнього запису результату. Ставить сервер, а не браузер. |
+| `id` | BIGSERIAL, PK | так | Номер запису. |
+| `id_unit` | BIGINT, FK | так | Світильник. Видалення світильника видаляє його результати. |
+| `id_characteristic` | BIGINT, FK | так | Характеристика. Разом з `id_unit` унікальна: повторний запис перезаписує результат. |
+| `value_number` | NUMERIC | ні | Числовий результат (≥ 0, скінченний). Для текстових характеристик `NULL`. |
+| `value_text` | TEXT | ні | Текстовий результат: штрихкод драйвера (характеристика 1) або шлях до фото відносно `uploads/photos/` (характеристика 4). Для числових `NULL`. |
+| `tested_at` | TIMESTAMPTZ | так | Час останнього запису. Ставить сервер, а не браузер. |
 
-Що означає рядок на кожному етапі:
+Особливості:
 
-| `stage` | Робоче місце | `value` | `data` | Що ще зберігається |
-|---------|--------------|---------|--------|--------------------|
-| 1 | Програмування драйвера | порожнє | порожнє | штрихкоди в `units`, у рядку лише час |
-| 2 | Опір ізоляції | МОм | порожнє | |
-| 3 | Опір заземлення | Ом | порожнє | |
-| 4 | Перевірка роботоздатності | порожнє | В і А (пізніше) | фото в `units.photo_path` |
+- Рівно одне з `value_number` і `value_text` заповнене: це гарантує `CHECK`. Тому **будь-який перезапис ставить обидва поля** (одне значення, друге `NULL`), інакше `CHECK` порушиться (запити в розділі 10).
+- `UNIQUE (id_characteristic, value_text)` не дозволяє записати один штрихкод драйвера у два світильники. Переносячи драйвер на інший світильник, бекенд спершу видаляє рядок старого. Для старого світильника це те саме, що «драйвера немає».
+- Той самий `UNIQUE` діє й на шляхи фото. Це не заважає, бо імена файлів це UUID.
 
-Чому `data` це JSONB, а не колонки `voltage` і `current`: набір параметрів ще не визначений (з'явиться смартметр, можуть додатися потужність чи енергія), а в БД ці значення лише зберігаються й показуються, пошуку чи звітів по них поки немає. JSONB не вимагає зміни схеми при кожному новому параметрі. Якщо згодом знадобляться звіти (середня напруга по партії тощо), перенести ключі в колонки легко.
+## 7. Представлення
 
-Відповідність «номер → назва для екрана» живе в коді, а не в таблиці БД: місць рівно чотири і вони фіксовані.
+### unit_verdicts
 
-Запис результату завжди такий (повторний запис просто замінює рядок):
+Вердикт по кожному **числовому** результату. Правило оцінки живе лише тут:
 
-```sql
-INSERT INTO results (unit_id, stage, value, data)
-VALUES (%s, %s, %s, %s)
-ON CONFLICT (unit_id, stage) DO UPDATE
-SET value = EXCLUDED.value,
-    data = EXCLUDED.data,
-    tested_at = now();
-```
+- результат у нормі (`is_ok = TRUE`), якщо одночасно `min_value IS NULL OR value >= min_value` і `max_value IS NULL OR value <= max_value`;
+- поза нормою (`is_ok = FALSE`), якщо якась межа порушена;
+- `is_ok = NULL`, якщо для моделі й характеристики норму не задано.
 
-## 8. Що не зберігається в БД
+| Поле | Призначення |
+|------|-------------|
+| `id_unit`, `barcode`, `id_batch`, `id_product` | чий це результат |
+| `id_tech_operation`, `id_characteristic`, `characteristic_name`, `unit` | яка характеристика |
+| `value`, `min_value`, `max_value`, `is_ok` | значення, норма і вердикт |
+| `tested_at` | коли записано |
 
-- **Придатність («ок / не ок»).** Бекенд віддає значення й ліміти моделі, а веб-інтерфейс сам їх порівнює (одна спільна функція у фронтенді, README розділ 5). Бекенд придатність не обчислює.
-- **Лічильники «готово / план».** Не зберігаються, а рахуються запитом щоразу (розділ 9). Поле з планом (`planned_qty`) зберігається, готові не зберігаються.
-- **Історія і кількість спроб.** Лише останній результат етапу, пояснення в `units.notes`.
-- **Відповідність «місце → задача».** Словник у коді.
+Представлення не містить рядків для світильників без числових результатів і для текстових результатів. Фільтри на кшталт «ще не пройшов техоперацію» читають `results` і `tech_process`, а не це представлення.
+
+### unit_progress
+
+Один рядок на світильник.
+
+| Поле | Призначення |
+|------|-------------|
+| `id_unit`, `id_batch`, `id_product` | чий це прогрес |
+| `is_done` | `TRUE`, якщо є результат **останньої** техоперації процесу моделі (хоч однієї її характеристики) |
+| `has_defect` | `TRUE`, якщо є хоч один числовий результат з `is_ok = FALSE` |
+
+«Готово» не враховує норму: світильник з браком теж може бути «готовий». Тому лічильник «готово» й лічильник «з браком» показуються окремо.
+
+## 8. Хто що перевіряє
+
+База даних навмисно перевіряє мало: записує навіть неправильні значення, а інтерфейс показує проблему. Але значення, що ламають порівняння, база відсікає.
+
+| Перевірка | Хто | Що буде |
+|-----------|-----|---------|
+| `value_number`, `min_value`, `max_value` ≥ 0 і скінченні (`NaN`, `Infinity` заборонені) | **БД** | помилка, рядок не записується |
+| Рівно одне з `value_number` / `value_text` заповнене | **БД** | помилка |
+| Унікальність штрихкоду світильника, штрихкоду драйвера, партії «відкрита» | **БД** | помилка (409) |
+| Унікальність назв (модель, техоперація) і пар `(світильник, характеристика)` | **БД** | помилка |
+| Число чи текст за характеристикою: якщо `unit` заповнений, потрібне число; інакше текст | **бекенд** | 422 |
+| Штрихкоди не порожні, штрихкод світильника ≠ штрихкоду драйвера | **бекенд** | 422 |
+| Світильник створює лише перша техоперація процесу моделі відкритої партії | **бекенд** | 404 / 409 |
+| Техоперація входить у процес моделі світильника | **бекенд** | 409 |
+| `min_value <= max_value` у формі норм, норма лише для числових характеристик | **інтерфейс і бекенд** | 422 |
+| Значення поза нормою (навіть абсурдно велике) | **ніхто не блокує** | записується, `is_ok = FALSE`, світильник показується проблемним |
+
+## 9. Що не зберігається в БД
+
+- **Придатність («ок / не ок»).** Рахується представленням `unit_verdicts`.
+- **Лічильники «готово / з браком / план».** Рахуються запитом щоразу (розділ 10). Зберігається лише `planned_qty`.
+- **Історія і кількість спроб.** Лише останній результат характеристики, пояснення в `units.notes`.
+- **Копія процесу чи норм у партії.** Партія завжди користується поточним процесом і нормами моделі.
+- **Робочі місця.** Таблиці немає.
+- **Журнал дій і користувачі.**
 - **Час із браузера.** Усі часові мітки ставить сервер.
 - **Самі файли.** У БД лише шляхи, файли лежать у `uploads/`.
 
-## 9. Типові запити
+## 10. Типові запити
 
-Картка світильника за штрихкодом (усі дані одним запитом; також дає ліміти для місць 2 і 3):
+Усі запити з параметрами (`%s`, `%(name)s`), значення в текст SQL не підставляються. Блоки з кількома операторами нижче виконуються **окремими викликами `execute` в одній транзакції** (psycopg 3 не приймає кілька команд з параметрами в одному виклику).
+
+**Нова партія** (одна транзакція; якщо в моделі немає жодної техоперації в процесі, повернути 422):
 
 ```sql
-SELECT u.id, u.barcode, u.barcode_driver, u.notes, u.photo_path, u.created_at,
-       b.id AS batch_id, b.status AS batch_status,
-       p.name AS product, p.datasheet_path,
-       p.insulation_min_mohm, p.earth_max_ohm,
-       r.stage, r.value, r.data, r.tested_at
-FROM units u
-JOIN batches b  ON b.id = u.batch_id
-JOIN products p ON p.id = b.product_id
-LEFT JOIN results r ON r.unit_id = u.id
-WHERE u.barcode = %s
-ORDER BY r.stage;
+-- 0. перевірка: результат має бути більшим за нуль
+SELECT count(*) FROM tech_process WHERE id_product = %s;
+-- 1. закрити відкриту й створити нову
+UPDATE batches SET status = 'closed' WHERE status = 'open';
+INSERT INTO batches (name, id_product, planned_qty, notes)
+VALUES (%s, %s, %s, %s) RETURNING id;
 ```
 
-Готово / план по поточній партії. «Готово» це світильники партії, у яких є результат етапу 4:
+**Зробити поточною / закрити поточну партію:**
 
 ```sql
-SELECT b.id, b.planned_qty, count(r.unit_id) AS done
+-- зробити поточною
+UPDATE batches SET status = 'closed' WHERE status = 'open' AND id <> %s;
+UPDATE batches SET status = 'open' WHERE id = %s;
+
+-- закрити поточну
+UPDATE batches SET status = 'closed' WHERE status = 'open';
+```
+
+**Зберегти технологічний процес моделі цілком** (одна транзакція; масив id техоперацій у потрібному порядку, позиція це номер у списку):
+
+```sql
+DELETE FROM tech_process WHERE id_product = %s;
+INSERT INTO tech_process (id_product, id_tech_operation, position)
+SELECT %s, s.op, s.ord
+FROM unnest(%s::bigint[]) WITH ORDINALITY AS s(op, ord);
+```
+
+**Зберегти норму моделі** (одна межа або обидві; якщо обидві порожні, рядок видаляється):
+
+```sql
+INSERT INTO product_limits (id_product, id_characteristic, min_value, max_value)
+VALUES (%s, %s, %s, %s)
+ON CONFLICT (id_product, id_characteristic)
+DO UPDATE SET min_value = EXCLUDED.min_value, max_value = EXCLUDED.max_value;
+
+-- якщо обидві межі порожні:
+DELETE FROM product_limits WHERE id_product = %s AND id_characteristic = %s;
+```
+
+**Процес моделі з характеристиками й нормами** (для екрана техоперації та редактора):
+
+```sql
+SELECT tp.position,
+       o.id AS id_tech_operation, o.name AS operation_name,
+       c.id AS id_characteristic, c.name AS characteristic_name, c.unit,
+       pl.min_value, pl.max_value
+FROM tech_process tp
+JOIN tech_operation o        ON o.id = tp.id_tech_operation
+JOIN tech_characteristics c  ON c.id_tech_operation = o.id
+LEFT JOIN product_limits pl  ON pl.id_product = tp.id_product AND pl.id_characteristic = c.id
+WHERE tp.id_product = %s
+ORDER BY tp.position, c.id;
+```
+
+**Перша техоперація процесу моделі відкритої партії** (саме вона створює світильники):
+
+```sql
+SELECT tp.id_tech_operation, b.id AS id_batch
 FROM batches b
-LEFT JOIN units u   ON u.batch_id = b.id
-LEFT JOIN results r ON r.unit_id = u.id AND r.stage = 4
+JOIN tech_process tp ON tp.id_product = b.id_product
 WHERE b.status = 'open'
+ORDER BY tp.position
+LIMIT 1;
+```
+
+**Техоперація «Програмування драйвера»** (одна транзакція; штрихкод світильника і штрихкод драйвера; `%(id_driver_char)s` це константа 1):
+
+```sql
+-- 1. створити світильник у відкритій партії або знайти існуючий (партія існуючого не змінюється)
+INSERT INTO units (barcode, id_batch)
+VALUES (%(barcode)s, %(id_batch)s)
+ON CONFLICT (barcode) DO UPDATE SET barcode = EXCLUDED.barcode
+RETURNING id;
+
+-- 2. зняти драйвер з іншого світильника
+DELETE FROM results
+WHERE id_characteristic = %(id_driver_char)s
+  AND value_text = %(driver)s
+  AND id_unit <> %(id_unit)s;
+
+-- 3. записати штрихкод драйвера (перезапис ставить обидва поля)
+INSERT INTO results (id_unit, id_characteristic, value_text)
+VALUES (%(id_unit)s, %(id_driver_char)s, %(driver)s)
+ON CONFLICT (id_unit, id_characteristic)
+DO UPDATE SET value_text = EXCLUDED.value_text, value_number = NULL, tested_at = now();
+```
+
+**Запис числового результату** (вимірювання):
+
+```sql
+INSERT INTO results (id_unit, id_characteristic, value_number)
+VALUES (%s, %s, %s)
+ON CONFLICT (id_unit, id_characteristic)
+DO UPDATE SET value_number = EXCLUDED.value_number, value_text = NULL, tested_at = now();
+```
+
+**Запис фото** (характеристика 4; шлях відносно `uploads/photos/`; старий файл видаляється після коміту):
+
+```sql
+-- 1. прочитати старий шлях (якщо був), щоб видалити файл після коміту
+SELECT value_text FROM results WHERE id_unit = %s AND id_characteristic = %s;
+
+-- 2. записати новий шлях
+INSERT INTO results (id_unit, id_characteristic, value_text)
+VALUES (%s, %s, %s)
+ON CONFLICT (id_unit, id_characteristic)
+DO UPDATE SET value_text = EXCLUDED.value_text, value_number = NULL, tested_at = now();
+```
+
+**Картка світильника за штрихкодом** (два запити):
+
+```sql
+-- 1. світильник, партія, модель
+SELECT u.id, u.barcode, u.notes, u.created_at,
+       b.id AS id_batch, b.name AS batch_name, b.status AS batch_status,
+       p.id AS id_product, p.name AS product_name, p.datasheet_path
+FROM units u
+JOIN batches b  ON b.id = u.id_batch
+JOIN products p ON p.id = b.id_product
+WHERE u.barcode = %s;
+
+-- 2. усі результати (числа й текст) з нормами й вердиктом для числових
+SELECT r.id_characteristic, c.id_tech_operation, o.name AS operation_name,
+       c.name AS characteristic_name, c.unit,
+       r.value_number, r.value_text, r.tested_at,
+       v.min_value, v.max_value, v.is_ok
+FROM results r
+JOIN tech_characteristics c ON c.id = r.id_characteristic
+JOIN tech_operation o       ON o.id = c.id_tech_operation
+LEFT JOIN unit_verdicts v   ON v.id_unit = r.id_unit AND v.id_characteristic = r.id_characteristic
+WHERE r.id_unit = %s
+ORDER BY o.id, c.id;
+```
+
+**Готово / з браком / розпочато / план по партії:**
+
+```sql
+SELECT b.id, b.name, b.planned_qty,
+       count(u.id)                      AS started,
+       count(*) FILTER (WHERE p.is_done)    AS done,
+       count(*) FILTER (WHERE p.has_defect) AS with_defect
+FROM batches b
+LEFT JOIN units u          ON u.id_batch = b.id
+LEFT JOIN unit_progress p  ON p.id_unit = u.id
+WHERE b.status = 'open'     -- для довільної партії: WHERE b.id = %s; для всіх: без WHERE
 GROUP BY b.id;
 ```
 
-`count(r.unit_id)` (а не `count(*)`) потрібен, щоб партія без світильників давала 0, а не 1. Якщо відкритої партії немає, запит не поверне рядків.
+Партія без світильників дає `started = 0`, `done = 0`, `with_defect = 0`.
 
-## 10. Принципи
+**Світильники з браком:**
 
-- Усі запити з параметрами (`%s`), без підстановки значень у текст SQL.
-- Місце 1 виконує весь запис в одній транзакції: зняття драйвера з попереднього світильника, створення чи оновлення світильника, запис результату.
-- Видалення моделі, на яку посилаються партії, і партії зі світильниками забороняти (відповідь 409), а не каскадувати.
-- `db/init/*.sql` виконується лише на порожньому томі. Зміни схеми на вже працюючій БД робити окремими SQL-скриптами в `db/migrations/` (`001_...sql`, ...) і застосовувати вручну.
-- Демо-дані в окремому файлі `02_seed_demo.sql`, який прибирається до продакшну.
+```sql
+SELECT barcode, characteristic_name, value, unit, min_value, max_value, tested_at
+FROM unit_verdicts
+WHERE is_ok IS FALSE
+ORDER BY tested_at DESC;
+```
+
+## 11. Принципи й ініціалізація
+
+- Усі багатоетапні записи (нова партія, процес моделі цілком, «Програмування драйвера», фото) виконуються в **одній транзакції**.
+- Видалення моделі, на яку посилаються партії, і партій зі світильниками забороняти (409), а не каскадувати. Видалення світильника каскадує його результати (лише у вікні «База даних», з підтвердженням). Партії не видаляються.
+- Нічого не видаляти й не перестворювати з початкових довідників (розділ 5).
+- `db/init/*.sql` і `*.sh` виконуються лише на порожньому томі. Зміни схеми на працюючій БД робити окремими SQL-скриптами в `db/migrations/` (`001_...sql`, ...) і застосовувати вручну.
+- **Файли ініціалізації:** `01_schema.sql` (розділ 4), `02_reference.sql` (розділ 5), `03_roles.sh`, `99_demo.sql` (демо-дані, прибирається до продакшну; знаходить довідники за назвою, а не вгадує id).
+- **Роль для читання.** `03_roles.sh` створює `readonly_user` (пароль зі змінних середовища, звичайний `.sql` їх не бачить) із правом лише `SELECT`, і виконує `ALTER DEFAULT PRIVILEGES`, щоб таблиці з майбутніх міграцій теж були видимі.
+- **SQL-консоль** (вікно «База даних») виконує запит користувача лише так: у транзакції `READ ONLY`, після `SET LOCAL statement_timeout = '3s'`, обгорнутим у `SELECT * FROM ( <запит> ) AS q LIMIT 500`. Це блокує `;`, `SET`, `DELETE` і запис через `WITH`, а таймаут не можна скинути зсередини запиту. Таймаут, виставлений лише на роль, користувач скидає командою `SET statement_timeout = 0` (перевірено), тому на нього не покладаємося.
