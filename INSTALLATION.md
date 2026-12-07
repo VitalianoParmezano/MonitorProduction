@@ -5,7 +5,7 @@
 ## Вимоги
 
 - Docker і Docker Compose v2.
-- Власний центр сертифікації (або `mkcert`/`openssl`) для HTTPS — камера на місці 4 працює лише по HTTPS.
+- Власний центр сертифікації (або `mkcert`/`openssl`) для HTTPS — камера працює лише по HTTPS.
 
 ## Розгортання
 
@@ -14,6 +14,10 @@
    ```bash
    cp .env.example .env
    ```
+
+   Змінні: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+   `READONLY_USER`, `READONLY_PASSWORD` (роль лише для читання для SQL-консолі),
+   `ADMIN_USER`, `ADMIN_PASSWORD` (HTTP Basic адмінки), `APP_TIMEZONE`.
 
 2. **Створити сертифікати** у `certs/` (людина, не в репозиторії):
 
@@ -38,27 +42,25 @@
 
 | Шлях | Призначення | Автентифікація |
 |------|-------------|----------------|
-| `/` | вхід (номер місця / сервіс / адмінка) | — |
-| `/station/?n=1..4` | екран робочого місця | — |
-| `/service/` | сервісний режим | — |
-| `/admin/` | адмінка (моделі, datasheet) | HTTP Basic (з `.env`) |
+| `/` | вхід: список техоперацій | — |
+| `/station/?op={id}` | екран техоперації | — |
+| `/service/` | вікно «Перевірка» (картка за штрихкодом) | — |
+| `/admin/` | адмінка (партії, моделі, норми, техпроцеси, база даних) | HTTP Basic (з `.env`) |
 
 ## Конфігурація
 
-- **`.env`** — змінні середовища:
-  - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` — база даних;
-  - `ADMIN_USER`, `ADMIN_PASSWORD` — логін/пароль адмінки (HTTP Basic);
-  - `APP_TIMEZONE` — часовий пояс (за замовчуванням `Europe/Kyiv`).
-- **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`; порти `80` (редирект) і `443`; том `pgdata` для даних БД.
-- **`nginx/default.conf`** — `client_max_body_size 10m` (ліміт фото/datasheet), `uploads/` змонтовано лише на читання.
-- **`backend/app/config.py`** — словник робочих місць, шляхи до `uploads/`, `MAX_FILE_SIZE`.
+- **`.env`** — див. вище.
+- **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`; порти `80` (редирект) і `443`; том `pgdata` для даних БД; закоментований блок Mosquitto `# TODO(Z2M)`.
+- **`nginx/default.conf`** — `client_max_body_size 10m` (фото), окремий `location` для datasheet з `30m`; `uploads/` змонтовано лише на читання.
+- **`backend/app/config.py`** — шляхи до `uploads/`, ліміти файлів, таймаут SQL-консолі.
 
 ## База даних
 
-- `db/init/*.sql` виконується **лише на порожньому томі** (перший запуск).
+- `db/init/*.sql` і `*.sh` виконується **лише на порожньому томі** (перший запуск):
+  `01_schema.sql` (таблиці й представлення), `02_reference.sql` (техоперації й тех характеристики),
+  `03_roles.sh` (роль `readonly_user`), `99_demo.sql` (демо-дані — прибрати до продакшну).
 - Зміни схеми на вже працюючій БД — окремими скриптами в `db/migrations/`
   (`001_....sql`, …), застосовуються вручну.
-- Демо-дані в `db/init/02_seed_demo.sql` — **прибрати до продакшну**.
 
 ## Бекапи
 

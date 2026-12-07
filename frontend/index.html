@@ -9,29 +9,48 @@
 <body>
   <main class="entry">
     <h1>Monitor Production</h1>
+    <div class="hint">Оберіть техоперацію</div>
+    <div id="ops" class="op-list">Завантаження…</div>
     <div class="card">
-      <label for="station-no">Номер робочого місця (1–4)</label>
-      <input id="station-no" type="number" min="1" max="4" inputmode="numeric" autofocus>
-      <button id="go-station" class="primary">Перейти</button>
-    </div>
-    <div class="card">
-      <a class="button" href="/service/">Сервісний режим</a>
+      <a class="button" href="/service/">Перевірка</a>
       <a class="button" href="/admin/">Адміністрування</a>
     </div>
   </main>
 
   <script type="module">
-    const input = document.getElementById("station-no");
-    function go() {
-      const n = parseInt(input.value, 10);
-      if (!n || n < 1 || n > 4) {
-        alert("Введіть номер від 1 до 4");
-        return;
+    import { apiGet } from "/shared/api.js";
+
+    const box = document.getElementById("ops");
+
+    async function load() {
+      try {
+        const ops = await apiGet("/api/tech-operations");
+        box.textContent = "";
+        if (ops.length === 0) {
+          box.textContent = "Техоперацій немає";
+          return;
+        }
+        for (const op of ops) {
+          const a = document.createElement("a");
+          a.className = "op-item";
+          a.href = `/station/?op=${op.id}`;
+          const name = document.createElement("span");
+          name.className = "name";
+          name.textContent = op.name;
+          const chars = document.createElement("span");
+          chars.className = "chars";
+          chars.textContent = op.characteristics
+            .map((c) => (c.unit ? `${c.name} (${c.unit})` : c.name))
+            .join(" · ");
+          a.append(name, chars);
+          box.appendChild(a);
+        }
+      } catch (e) {
+        box.textContent = e.message;
       }
-      location.href = `/station/?n=${n}`;
     }
-    document.getElementById("go-station").addEventListener("click", go);
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+
+    load();
   </script>
 </body>
 </html>

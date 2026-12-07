@@ -9,56 +9,129 @@
 <body>
   <header class="topbar">
     <div>Адміністрування</div>
-    <div style="margin-left:auto"><a href="/" style="color:#fff">Назад</a></div>
+    <div style="margin-left:auto"><a href="/">Назад</a></div>
   </header>
-
   <main>
     <div id="message" class="message" hidden></div>
-
-    <section class="card" id="workspace">
-      <h2>Моделі</h2>
-
-      <div class="card" id="model-form">
-        <h3 id="form-title">Додати модель</h3>
-        <label>Назва
-          <input id="m-name">
-        </label>
-        <div class="row">
-          <label>Ліміт ізоляції, МОм
-            <input id="m-insulation" type="number" step="any" min="0">
-          </label>
-          <label>Ліміт заземлення, Ом
-            <input id="m-earth" type="number" step="any" min="0">
-          </label>
+    <div class="layout">
+      <div>
+        <section class="card">
+          <h2>Партії</h2>
+          <div id="current-banner" class="norm">Завантаження…</div>
+          <button id="new-batch-btn">Нова партія</button>
+          <button id="close-batch-btn" class="danger">Закрити поточну</button>
+          <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
+            <h3>Нова партія</h3>
+            <label>Назва <input id="nb-name"></label>
+            <label>Модель <select id="nb-model"></select></label>
+            <label>План <input id="nb-plan" type="number" min="0"></label>
+            <label>Примітки <input id="nb-notes"></label>
+            <div class="row">
+              <button id="nb-create" class="primary">Створити</button>
+              <button id="nb-cancel">Скасувати</button>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <h3>Усі партії</h3>
+          <table>
+            <thead><tr><th>№</th><th>Назва</th><th>Модель</th><th>Стан</th><th>План</th><th>Розп.</th><th>Готово</th><th>Брак</th><th></th></tr></thead>
+            <tbody id="batches-body"></tbody>
+          </table>
+        </section>
+      </div>
+      <div>
+        <div class="tabs">
+          <button id="tab-models" class="active">Моделі та техпроцеси</button>
+          <button id="tab-db">База даних</button>
         </div>
-        <label>Datasheet (PDF, за бажанням)
-          <input id="m-datasheet" type="file" accept="application/pdf">
-        </label>
-        <div class="row">
-          <button id="save-model" class="primary">Зберегти</button>
-          <button id="reset-form">Очистити</button>
+        <div id="panel-models">
+          <section class="card">
+            <h2>Моделі</h2>
+            <div id="models-list"></div>
+            <hr>
+            <h3 id="model-form-title">Додати модель</h3>
+            <label>Назва <input id="m-name"></label>
+            <label>Datasheet (PDF) <input id="m-datasheet" type="file" accept="application/pdf"></label>
+            <div class="row">
+              <button id="m-save" class="primary">Зберегти модель</button>
+              <button id="m-reset">Очистити</button>
+            </div>
+          </section>
+          <section class="card" id="editor-card" hidden>
+            <h2 id="editor-title">Техпроцес моделі</h2>
+            <div id="process-editor"></div>
+            <div class="row" style="margin-top:10px">
+              <button id="pe-save" class="primary">Зберегти техпроцес</button>
+              <button id="pe-copy">Скопіювати з іншої моделі…</button>
+            </div>
+            <select id="pe-copy-select" hidden></select>
+            <button id="pe-copy-apply" hidden>Застосувати копію</button>
+            <div id="pe-warning" class="warn" hidden></div>
+          </section>
+          <section class="card" id="norms-card" hidden>
+            <h2>Норми моделі</h2>
+            <div id="norms-form"></div>
+            <button id="norms-save" class="primary" style="margin-top:10px">Зберегти норми</button>
+          </section>
+        </div>
+        <div id="panel-db" hidden>
+          <section class="card">
+            <h2>Світильники</h2>
+            <div class="row">
+              <label>Штрихкод <input id="db-barcode" data-scan></label>
+              <button id="db-find" class="primary" style="flex:0 0 auto">Знайти</button>
+            </div>
+            <div id="db-card"></div>
+          </section>
+          <section class="card">
+            <h3>Список світильників</h3>
+            <div class="row">
+              <label>Пошук <input id="u-q" placeholder="штрихкод або драйвер"></label>
+              <label>Партія <select id="u-batch"><option value="">Усі</option></select></label>
+              <label>Лише з браком <input id="u-failed" type="checkbox" style="width:auto"></label>
+              <button id="u-apply">Застосувати</button>
+            </div>
+            <table>
+              <thead><tr><th>Штрихкод</th><th>Драйвер</th><th>Партія</th><th>Брак</th><th></th></tr></thead>
+              <tbody id="u-body"></tbody>
+            </table>
+          </section>
+          <section class="card">
+            <h3>Конструктор запитів</h3>
+            <div class="row">
+              <label>Модель <select id="qb-product"><option value="">Усі</option></select></label>
+              <label>Партія <select id="qb-batch"><option value="">Усі</option></select></label>
+            </div>
+            <label>Характеристика <select id="qb-char"></select></label>
+            <label>Умова
+              <select id="qb-cond">
+                <option value="failed">Поза нормою (is_ok = false)</option>
+                <option value="ok">В нормі (is_ok = true)</option>
+                <option value="not_passed">Не пройдено техоперацію</option>
+                <option value="greater">Значення більше за X</option>
+                <option value="less">Значення менше за X</option>
+              </select>
+            </label>
+            <label>Техоперація (для «не пройдено») <select id="qb-op"></select></label>
+            <label>Значення X <input id="qb-value" type="number" step="any"></label>
+            <div class="row">
+              <button id="qb-run" class="primary">Виконати</button>
+              <button id="qb-csv">Експорт CSV</button>
+            </div>
+            <div id="qb-result"></div>
+          </section>
+          <section class="card">
+            <h3>SQL-консоль (тільки читання)</h3>
+            <label><textarea id="sql-input" rows="3" placeholder="SELECT * FROM unit_verdicts"></textarea></label>
+            <button id="sql-run" class="primary">Виконати</button>
+            <div class="hint">Дозволено лише SELECT; таймаут 3 с; максимум 500 рядків.</div>
+            <div id="sql-result"></div>
+          </section>
         </div>
       </div>
-
-      <div class="card">
-        <h3>Список моделей</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Назва</th>
-              <th>Ізоляція, МОм</th>
-              <th>Заземлення, Ом</th>
-              <th>Datasheet</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="models-body"></tbody>
-        </table>
-      </div>
-    </section>
+    </div>
   </main>
-
   <script type="module" src="/admin/index.js"></script>
 </body>
 </html>

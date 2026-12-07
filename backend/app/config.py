@@ -1,22 +1,18 @@
-"""Конфігурація застосунку: словник місць, шляхи, ліміти файлів."""
+"""Конфігурація застосунку: шляхи, ліміти файлів, таймаут запитів."""
 import os
-
-# Словник робочих місць. Номер місця → задача. Таблиці місць у БД немає.
-STATIONS = {
-    1: {"key": "driver_programming", "name": "Програмування драйвера"},
-    2: {"key": "insulation", "name": "Опір ізоляції", "unit": "МОм"},
-    3: {"key": "earth", "name": "Опір заземлення", "unit": "Ом"},
-    4: {"key": "function_test", "name": "Перевірка роботоздатності"},
-}
 
 APP_TIMEZONE = os.environ.get("APP_TIMEZONE", "Europe/Kyiv")
 
-# Підключення до БД
+# Підключення до БД (основний пул: запис і читання)
 DB_HOST = os.environ.get("DB_HOST", "db")
 DB_PORT = int(os.environ.get("DB_PORT", "5432"))
 POSTGRES_DB = os.environ.get("POSTGRES_DB", "monitor")
 POSTGRES_USER = os.environ.get("POSTGRES_USER", "monitor")
 POSTGRES_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "monitor")
+
+# Окремий пул лише для читання (SQL-консоль, конструктор запитів)
+READONLY_USER = os.environ.get("READONLY_USER", "readonly_user")
+READONLY_PASSWORD = os.environ.get("READONLY_PASSWORD", "")
 
 # Адмінка (HTTP Basic)
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
@@ -26,8 +22,14 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin")
 UPLOADS_DIR = os.environ.get("UPLOADS_DIR", "/app/uploads")
 PHOTOS_DIR = os.path.join(UPLOADS_DIR, "photos")
 DATASHEETS_DIR = os.path.join(UPLOADS_DIR, "datasheets")
-# Ліміт розміру файлу; має збігатися з client_max_body_size у Nginx.
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 МБ
+
+# Ліміти розміру файлів; мають збігатися з client_max_body_size у Nginx.
+MAX_PHOTO_SIZE = 10 * 1024 * 1024      # 10 МБ
+MAX_DATASHEET_SIZE = 30 * 1024 * 1024  # 30 МБ
+
+# SQL-консоль (лише для читання)
+SQL_TIMEOUT = "3s"
+SQL_MAX_ROWS = 500
 
 
 def ensure_dirs() -> None:

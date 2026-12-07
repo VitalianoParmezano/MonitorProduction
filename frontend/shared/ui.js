@@ -1,4 +1,4 @@
-// Спільні дрібниці інтерфейсу: смуга, звук, блокування кнопок, форматування.
+// Спільні дрібниці інтерфейсу: смуга, звук, блокування кнопок, DOM-помічник.
 
 export function showMessage(text, kind) {
   const box = document.getElementById("message");
@@ -57,4 +57,21 @@ export function formatDateTime(iso) {
 // Десяткову кому («0,5») сприймати як крапку.
 export function commaToDot(s) {
   return s.replace(",", ".");
+}
+
+// Допоміжник створення DOM-елемента (для картки світильника тощо).
+export function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") node.textContent = v;
+    else if (k === "class") node.className = v;
+    else if (k === "html") node.innerHTML = v; // лише для статичної розмітки
+    else node.setAttribute(k, v);
+  }
+  if (!Array.isArray(children)) children = [children];
+  for (const c of children) {
+    if (c == null) continue;
+    node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  }
+  return node;
 }

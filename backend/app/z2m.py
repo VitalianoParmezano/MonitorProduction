@@ -5,7 +5,8 @@
 """
 
 
-def read_electrical_params() -> dict | None:
-    """TODO(Z2M): повернути, наприклад, {"voltage_v": 230.1, "current_a": 0.18}.
+def read_electrical_params() -> dict[int, float] | None:
+    """TODO(Z2M): повернути словник {id_characteristic: значення},
+    наприклад {5: 230.1, 6: 0.18} (напруга і струм техоперації 4).
     Поки смартметра немає, повертає None."""
     return None
