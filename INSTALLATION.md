@@ -38,6 +38,20 @@
 
 4. Відкрити `https://monitor.lan/`.
 
+## Оновлення після змін
+
+`--build` не компілює Python і не потрібен для фронтенду. Він перезбирає **образ бекенду**, бо `backend/Dockerfile` копіює код усередину образу (`COPY app ./app`): без перезбирання контейнер працює зі старою копією файлів. `frontend/` і `nginx/default.conf` не входять в образ — вони змонтовані як `ro`-томи, тому діють одразу. Кеш шарів робить перезбирання швидким: `pip install` пропускається, поки не змінився `requirements.txt`.
+
+| Що змінилось | Команда |
+|--------------|---------|
+| `frontend/**` (HTML, JS, CSS) | нічого не перезапускати: оновити сторінку в браузері (`Ctrl+F5`) |
+| `backend/app/**`, `backend/requirements.txt`, `backend/Dockerfile` | `docker compose up -d --build backend` |
+| `nginx/default.conf` | `docker compose restart nginx` |
+| `docker-compose.yml`, `.env` | `docker compose up -d` |
+| `db/init/*.sql` | лише на порожньому томі: `docker compose down -v && docker compose up -d --build` (**дані буде знищено**) |
+| схема на робочій БД | SQL-скрипт із `db/migrations/` застосувати вручну (`docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f ...`), стек не чіпати |
+| `certs/*`, `uploads/*` | нічого: це томи `ro`, достатньо оновити сторінку |
+
 ## Доступ
 
 | Шлях | Призначення | Автентифікація |
