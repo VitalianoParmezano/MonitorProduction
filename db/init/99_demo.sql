@@ -61,7 +61,7 @@ INSERT INTO units (barcode, id_batch) VALUES
     ('SN002', 1),
     ('SN003', 1);
 
--- Результати: SN001 повний, SN002 з браком по ізоляції, SN003 лише драйвер.
+-- Результати: SN001 повний, SN002 не відповідає нормам по ізоляції, SN003 лише драйвер.
 INSERT INTO results (id_unit, id_characteristic, value_number, value_text) VALUES
     (1, 1, NULL, 'DRV1001'),
     (1, 2, 250.5, NULL),

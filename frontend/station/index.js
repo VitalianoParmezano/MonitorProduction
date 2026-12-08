@@ -1,6 +1,6 @@
 // Екран техоперації: поля за характеристиками, скан штрихкоду, запис результату.
 import { apiGet, apiPost, apiPostForm } from "/shared/api.js";
-import { isNumeric, isPhoto, makeValueField, makeNormBox } from "./fields.js";
+import { isNumeric, isPhoto, makeValueField } from "./fields.js";
 import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js";
 import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
@@ -48,10 +48,8 @@ function buildFields() {
 
   fieldInputs = valueChars.map((c) => {
     const { wrap, input } = makeValueField(c);
-    const normBox = makeNormBox();
-    wrap.appendChild(normBox);
     fieldsBox.appendChild(wrap);
-    return { c, input, normBox };
+    return { c, input };
   });
 }
 
@@ -72,7 +70,6 @@ async function lookupBarcode() {
     if (e.status === 404) {
       if (info.is_first_for_open_batch) {
         card = null;
-        clearNorms();
         showMessage("Новий світильник буде створено", "ok");
         focusValueField();
       } else {
@@ -89,24 +86,7 @@ async function lookupBarcode() {
 }
 
 function applyCard(c) {
-  for (const f of fieldInputs) {
-    if (!isNumeric(f.c)) continue;
-    const ch = findCharacteristicInCard(c, f.c.id);
-    if (ch && (ch.min_value != null || ch.max_value != null)) {
-      const parts = [];
-      if (ch.min_value != null) parts.push(`не менше ${ch.min_value} ${f.c.unit}`);
-      if (ch.max_value != null) parts.push(`не більше ${ch.max_value} ${f.c.unit}`);
-      f.normBox.textContent = parts.join(", ");
-      f.normBox.hidden = false;
-    } else {
-      f.normBox.hidden = true;
-    }
-  }
   if (photoState) renderElectrical(c);
-}
-
-function clearNorms() {
-  for (const f of fieldInputs) f.normBox.hidden = true;
 }
 
 function findCharacteristicInCard(c, charId) {
@@ -197,7 +177,6 @@ function resetAfterSubmit() {
   card = null;
   for (const f of fieldInputs) {
     f.input.value = "";
-    f.normBox.hidden = true;
   }
   focusAndSelect(barcodeInput);
 }
@@ -363,7 +342,9 @@ bindEnter(barcodeInput, lookupBarcode);
   try {
     info = await apiGet(`/api/tech-operations/${opId}`);
     document.getElementById("op-name").textContent = info.name;
-    document.getElementById("station-title").textContent = info.name;
+    document.getElementById("station-title").textContent = params.get("ws")
+      ? `Робоче місце №${params.get("ws")} — ${info.name}`
+      : info.name;
     buildFields();
     renderBatch();
     focusAndSelect(barcodeInput);

@@ -134,7 +134,7 @@ export function renderCard(card, container, opts = {}) {
   const notesCard = el("div", { class: "card" });
   notesCard.appendChild(el("h3", { text: "Примітки" }));
   if (opts.editableNotes) {
-    const textarea = el("textarea", { rows: "3" });
+    const textarea = el("textarea", { rows: "3", style: "resize:none" });
     textarea.value = card.notes || "";
     const hint = el("span", { class: "hint" });
     const saveBtn = el("button", { text: "Зберегти примітки" });

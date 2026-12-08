@@ -11,41 +11,41 @@
     <div>Адміністрування</div>
     <div style="margin-left:auto"><a href="/">Назад</a></div>
   </header>
-  <main>
-    <div id="message" class="message" hidden></div>
-    <div class="layout">
-      <div>
-        <section class="card">
-          <h2>Партії</h2>
-          <div id="current-banner" class="norm">Завантаження…</div>
-          <button id="new-batch-btn">Нова партія</button>
-          <button id="close-batch-btn" class="danger">Закрити поточну</button>
-          <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
-            <h3>Нова партія</h3>
-            <label>Назва <input id="nb-name"></label>
-            <label>Модель <select id="nb-model"></select></label>
-            <label>План <input id="nb-plan" type="number" min="0"></label>
-            <label>Примітки <input id="nb-notes"></label>
-            <div class="row">
-              <button id="nb-create" class="primary">Створити</button>
-              <button id="nb-cancel">Скасувати</button>
-            </div>
+  <main class="wide">
+    <div class="tabs">
+      <button id="tab-models" class="active">Моделі та техпроцеси</button>
+      <button id="tab-batches">Партії</button>
+      <button id="tab-db">База даних</button>
+    </div>
+
+    <div id="panel-batches" hidden>
+      <section class="card">
+        <h2>Партії</h2>
+        <div id="current-banner" class="norm">Завантаження…</div>
+        <button id="new-batch-btn">Нова партія</button>
+        <button id="close-batch-btn" class="danger">Закрити поточну</button>
+        <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
+          <h3>Нова партія</h3>
+          <label>Назва <input id="nb-name"></label>
+          <label>Модель <select id="nb-model"></select></label>
+          <label>План <input id="nb-plan" type="number" min="0"></label>
+          <label>Примітки <input id="nb-notes"></label>
+          <div class="row">
+            <button id="nb-create" class="primary">Створити</button>
+            <button id="nb-cancel">Скасувати</button>
           </div>
-        </section>
-        <section class="card">
-          <h3>Усі партії</h3>
-          <table>
-            <thead><tr><th>№</th><th>Назва</th><th>Модель</th><th>Стан</th><th>План</th><th>Розп.</th><th>Готово</th><th>Брак</th><th></th></tr></thead>
-            <tbody id="batches-body"></tbody>
-          </table>
-        </section>
-      </div>
-      <div>
-        <div class="tabs">
-          <button id="tab-models" class="active">Моделі та техпроцеси</button>
-          <button id="tab-db">База даних</button>
         </div>
-        <div id="panel-models">
+      </section>
+      <section class="card">
+        <h3>Усі партії</h3>
+        <table>
+          <thead><tr><th>№</th><th>Назва</th><th>Модель</th><th>Стан</th><th>План</th><th>Розп.</th><th>Готово</th><th>Не відповідає нормам</th><th></th></tr></thead>
+          <tbody id="batches-body"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <div id="panel-models">
           <section class="card">
             <h2>Моделі</h2>
             <div id="models-list"></div>
@@ -89,11 +89,11 @@
             <div class="row">
               <label>Пошук <input id="u-q" placeholder="штрихкод або драйвер"></label>
               <label>Партія <select id="u-batch"><option value="">Усі</option></select></label>
-              <label>Лише з браком <input id="u-failed" type="checkbox" style="width:auto"></label>
+              <label>Лише ті, що не відповідають нормам <input id="u-failed" type="checkbox" style="width:auto"></label>
               <button id="u-apply">Застосувати</button>
             </div>
             <table>
-              <thead><tr><th>Штрихкод</th><th>Драйвер</th><th>Партія</th><th>Брак</th><th></th></tr></thead>
+              <thead><tr><th>Штрихкод</th><th>Драйвер</th><th>Партія</th><th>Не відповідає нормам</th><th></th></tr></thead>
               <tbody id="u-body"></tbody>
             </table>
           </section>
@@ -128,8 +128,6 @@
             <div class="hint">Дозволено лише SELECT; таймаут 3 с; максимум 500 рядків.</div>
             <div id="sql-result"></div>
           </section>
-        </div>
-      </div>
     </div>
   </main>
   <script type="module" src="/admin/index.js"></script>

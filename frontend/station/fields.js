@@ -35,11 +35,3 @@ export function makeValueField(c) {
   wrap.append(span, input);
   return { wrap, input };
 }
-
-// Створити блок норми для числової характеристики (показується після скану).
-export function makeNormBox() {
-  const div = document.createElement("div");
-  div.className = "norm";
-  div.hidden = true;
-  return div;
-}

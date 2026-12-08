@@ -2,8 +2,8 @@
 import { apiGet } from "/shared/api.js";
 import { renderCard } from "/shared/card.js";
 import { createProcessEditor } from "./process-editor.js";
-import { showMessage, hideMessage, setBusy, el } from "/shared/ui.js";
-import { bindEnter, focusAndSelect } from "/shared/scanner.js";
+import { showMessage, el } from "/shared/ui.js";
+import { bindEnter } from "/shared/scanner.js";
 
 // HTTP Basic: браузер сам показує вікно входу при 401.
 async function adminFetch(path, opts = {}) {
@@ -41,12 +41,15 @@ const state = {
 
 function switchTab(name) {
   document.getElementById("tab-models").classList.toggle("active", name === "models");
+  document.getElementById("tab-batches").classList.toggle("active", name === "batches");
   document.getElementById("tab-db").classList.toggle("active", name === "db");
   document.getElementById("panel-models").hidden = name !== "models";
+  document.getElementById("panel-batches").hidden = name !== "batches";
   document.getElementById("panel-db").hidden = name !== "db";
 }
 
 document.getElementById("tab-models").addEventListener("click", () => switchTab("models"));
+document.getElementById("tab-batches").addEventListener("click", () => switchTab("batches"));
 document.getElementById("tab-db").addEventListener("click", () => switchTab("db"));
 
 // --- Ініціалізація ---
@@ -97,7 +100,7 @@ function renderCurrentBanner() {
     return;
   }
   box.textContent = `Партія №${open.id} — ${open.name} · модель ${open.product_name} · ` +
-    `готово ${open.done} / з них з браком ${open.with_defect} / розпочато ${open.started} / план ${open.planned_qty}`;
+    `готово ${open.done} / не відповідає нормам ${open.with_defect} / розпочато ${open.started} / план ${open.planned_qty}`;
 }
 
 function renderBatches() {

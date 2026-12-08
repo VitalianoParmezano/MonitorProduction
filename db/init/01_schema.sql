@@ -98,7 +98,7 @@ JOIN tech_characteristics c  ON c.id = r.id_characteristic
 LEFT JOIN product_limits pl  ON pl.id_product = b.id_product AND pl.id_characteristic = r.id_characteristic
 WHERE r.value_number IS NOT NULL;
 
--- Прогрес світильника: «готово» і «є брак».
+-- Прогрес світильника: «готово» і «не відповідає нормам».
 -- Готово = є результат останньої техоперації технологічного процесу моделі.
 CREATE VIEW unit_progress AS
 SELECT u.id AS id_unit, u.id_batch, b.id_product,

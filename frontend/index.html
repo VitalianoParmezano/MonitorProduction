@@ -9,48 +9,74 @@
 <body>
   <main class="entry">
     <h1>Monitor Production</h1>
-    <div class="hint">Оберіть техоперацію</div>
-    <div id="ops" class="op-list">Завантаження…</div>
+
     <div class="card">
+      <label for="ws">Робоче місце
+        <input id="ws" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="номер робочого місця">
+      </label>
+      <div class="row">
+        <button id="open-btn" class="primary">Відкрити</button>
+      </div>
+      <div id="batch-hint" class="hint"></div>
+    </div>
+
+    <div class="card nav-card">
       <a class="button" href="/service/">Перевірка</a>
+      <a class="button" href="/service-mode/">Сервісний режим</a>
       <a class="button" href="/admin/">Адміністрування</a>
+      <a class="button" href="/clock/">Годинник</a>
     </div>
   </main>
 
   <script type="module">
     import { apiGet } from "/shared/api.js";
+    import { showMessage } from "/shared/ui.js";
+    import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
-    const box = document.getElementById("ops");
+    const input = document.getElementById("ws");
+    const openBtn = document.getElementById("open-btn");
+    const batchHint = document.getElementById("batch-hint");
 
-    async function load() {
+    async function loadBatchHint() {
       try {
-        const ops = await apiGet("/api/tech-operations");
-        box.textContent = "";
-        if (ops.length === 0) {
-          box.textContent = "Техоперацій немає";
-          return;
-        }
-        for (const op of ops) {
-          const a = document.createElement("a");
-          a.className = "op-item";
-          a.href = `/station/?op=${op.id}`;
-          const name = document.createElement("span");
-          name.className = "name";
-          name.textContent = op.name;
-          const chars = document.createElement("span");
-          chars.className = "chars";
-          chars.textContent = op.characteristics
-            .map((c) => (c.unit ? `${c.name} (${c.unit})` : c.name))
-            .join(" · ");
-          a.append(name, chars);
-          box.appendChild(a);
-        }
-      } catch (e) {
-        box.textContent = e.message;
+        const b = await apiGet("/api/batches/current");
+        const hasBatch = Boolean(b);
+        const wasDisabled = input.disabled;
+        input.disabled = !hasBatch;
+        openBtn.disabled = !hasBatch;
+        batchHint.textContent = hasBatch
+          ? `Партія №${b.id} — ${b.name} · модель ${b.product.name}`
+          : "Партію не відкрито — робоче місце вибрати не можна";
+        if (hasBatch && wasDisabled) focusAndSelect(input);
+      } catch {
+        batchHint.textContent = "";
       }
     }
 
-    load();
+    async function open() {
+      const n = parseInt(input.value, 10);
+      if (!Number.isInteger(n) || n <= 0) {
+        showMessage("Введіть номер робочого місця", "err");
+        focusAndSelect(input);
+        return;
+      }
+      openBtn.disabled = true;
+      try {
+        const ws = await apiGet(`/api/workstations/${n}`);
+        location.href = `/station/?op=${ws.id_tech_operation}&ws=${n}`;
+      } catch (e) {
+        showMessage(e.message, "err");
+        // Доступність кнопки визначає стан партії, а не факт помилки.
+        await loadBatchHint();
+      }
+    }
+
+    openBtn.addEventListener("click", open);
+    bindEnter(input, open);
+    focusAndSelect(input);
+    loadBatchHint();
+    // Партію можуть відкрити в іншому вікні — доступність оновлюємо без перезавантаження.
+    setInterval(loadBatchHint, 10000);
   </script>
 </body>
 </html>

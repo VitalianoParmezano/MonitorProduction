@@ -272,6 +272,40 @@ def tech_operation(op_id: int):
     }
 
 
+# --- Робочі місця ---
+
+@router.get("/api/workstations/{number}")
+def workstation(number: int):
+    """Робоче місце це позиція техоперації в техпроцесі моделі відкритої партії."""
+    if number <= 0:
+        raise HTTPException(status_code=404, detail="Робоче місце не знайдено")
+    row = db.fetch_one(
+        """
+        SELECT b.id AS id_batch, b.name AS batch_name,
+               p.id AS id_product, p.name AS product_name,
+               tp.id_tech_operation, tp.position, o.name AS operation_name
+        FROM batches b
+        JOIN products p ON p.id = b.id_product
+        LEFT JOIN tech_process tp ON tp.id_product = b.id_product AND tp.position = %s
+        LEFT JOIN tech_operation o ON o.id = tp.id_tech_operation
+        WHERE b.status = 'open'
+        """,
+        (number,),
+    )
+    if row is None:
+        raise HTTPException(status_code=409, detail="Немає відкритої партії")
+    if row["id_tech_operation"] is None:
+        raise HTTPException(status_code=404, detail="Робоче місце не знайдено")
+    return {
+        "number": number,
+        "id_tech_operation": row["id_tech_operation"],
+        "name": row["operation_name"],
+        "position": row["position"],
+        "batch": {"id": row["id_batch"], "name": row["batch_name"]},
+        "product": {"id": row["id_product"], "name": row["product_name"]},
+    }
+
+
 # --- Партія ---
 
 @router.get("/api/batches/current")

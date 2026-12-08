@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Годинник</title>
+  <link rel="stylesheet" href="/shared/style.css">
+</head>
+<body class="clock-page">
+  <main>
+    <div id="clock" class="clock-face"></div>
+  </main>
+  <script>
+    function tick() {
+      document.getElementById("clock").textContent = new Date().toLocaleTimeString("uk-UA");
+    }
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>
+</html>

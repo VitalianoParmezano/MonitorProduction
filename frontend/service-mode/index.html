@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сервісний режим</title>
+  <link rel="stylesheet" href="/shared/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>Сервісний режим</div>
+    <div style="margin-left:auto"><a href="/">Назад</a></div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Партії</h2>
+      <div id="current-banner" class="norm">Завантаження…</div>
+      <button id="new-batch-btn">Нова партія</button>
+      <button id="close-batch-btn" class="danger">Закрити поточну</button>
+      <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
+        <h3>Нова партія</h3>
+        <label>Назва <input id="nb-name"></label>
+        <label>Модель <select id="nb-model"></select></label>
+        <label>План <input id="nb-plan" type="number" min="0"></label>
+        <label>Примітки <input id="nb-notes"></label>
+        <div class="row">
+          <button id="nb-create" class="primary">Створити</button>
+          <button id="nb-cancel">Скасувати</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Усі партії</h3>
+      <table>
+        <thead><tr><th>№</th><th>Назва</th><th>Модель</th><th>Стан</th><th>План</th><th>Розп.</th><th>Готово</th><th>Не відповідає нормам</th><th></th></tr></thead>
+        <tbody id="batches-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script type="module" src="/service-mode/index.js"></script>
+</body>
+</html>

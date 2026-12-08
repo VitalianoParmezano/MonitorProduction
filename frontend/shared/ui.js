@@ -1,18 +1,36 @@
-// Спільні дрібниці інтерфейсу: смуга, звук, блокування кнопок, DOM-помічник.
+// Спільні дрібниці інтерфейсу: сповіщення, звук, блокування кнопок, DOM-помічник.
 
+let toastTimer = null;
+
+function getToast() {
+  let box = document.getElementById("message-toast");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "message-toast";
+    box.className = "toast";
+    document.body.appendChild(box);
+  }
+  return box;
+}
+
+// Сповіщення не займає місця в потоці документа: це фіксований блок поверх сторінки,
+// тому контент під ним не зміщується і не перегороджується.
 export function showMessage(text, kind) {
-  const box = document.getElementById("message");
-  if (!box) return;
+  const box = getToast();
   box.textContent = text;
-  box.className = "message " + (kind === "err" ? "err" : "ok");
-  box.hidden = false;
+  box.className = "toast " + (kind === "err" ? "err" : "ok");
+  void box.offsetWidth; // перезапустити CSS-перехід при повторному показі
+  box.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove("show"), 4000);
 }
 
 export function hideMessage() {
-  const box = document.getElementById("message");
+  const box = document.getElementById("message-toast");
   if (!box) return;
-  box.hidden = true;
+  box.classList.remove("show");
   box.textContent = "";
+  clearTimeout(toastTimer);
 }
 
 let audioCtx = null;
