@@ -21,9 +21,10 @@
    `READONLY_USER`, `READONLY_PASSWORD` (роль лише для читання для SQL-консолі),
    `ADMIN_USER`, `ADMIN_PASSWORD` (HTTP Basic адмінки), `APP_TIMEZONE`,
    `ZIGBEE_DEVICE` (шлях до Zigbee USB-адаптера на хості, краще
-   `/dev/serial/by-id/usb-...`; дізнатись: `ls -l /dev/serial/by-id/`) і
-   `ZIGBEE_ADAPTER` (`zstack` для CC2531/CC2652/ZBDongle-P, `ember` для
-   ZBDongle-E, також `deconz`, `zigate`, `zboss`).
+   `/dev/serial/by-id/usb-...`; дізнатись: `ls -l /dev/serial/by-id/`). Тип
+   адаптера (`zstack` для CC2531/CC2652/ZBDongle-P, `ember` для ZBDongle-E,
+   також `deconz`, `zigate`, `zboss`) і решта параметрів Z2M задаються у
+   `zigbee2mqtt/data/configuration.yaml`.
 
 2. **Створити сертифікати** у `certs/` (людина, не в репозиторії):
 
@@ -36,16 +37,23 @@
    (краще ім'я `monitor.lan`, а не IP). Корінь ЦСК додається в довірені на
    комп'ютерах лінії (у Firefox ще `security.enterprise_roots.enabled = true`).
 
-3. **Підготувати конфігурацію Zigbee2MQTT** (файл у `data/` Z2M переписує сам,
-   у git його немає, бо там мережевий ключ):
+3. **Підготувати конфігурацію Zigbee2MQTT** — це єдине джерело налаштувань Z2M,
+   у файлі вже є `frontend.enabled: true` (панель на `8080`) і
+   `mqtt.server: mqtt://mosquitto:1883`:
 
    ```bash
    mkdir -p zigbee2mqtt/data
    cp zigbee2mqtt/configuration.example.yaml zigbee2mqtt/data/configuration.yaml
    ```
 
-   Без цього кроку Z2M підніме панель першого налаштування на порту `8080`,
-   і параметри доведеться вводити в ній.
+   Свої значення (`serial.port`, `serial.adapter`, `frontend.enabled`) правте
+   саме в `zigbee2mqtt/data/configuration.yaml`. Файл має лежати в корені
+   (без відступів), ключ — `enabled`, не `enable`: Z2M мовчки ігнорує
+   невідомі ключі та блоки, вкладені не на корінь, тому помилку видно лише за
+   відсутністю рядка `z2m: Started frontend on port 8080` у логах.
+   `mqtt.server` — `mqtt://mosquitto:1883`, не `localhost`: усі сервіси в
+   одній default-мережі compose, і всередині контейнера Z2M `localhost` — це
+   сам Z2M.
 
 4. **Підняти стек**:
 
@@ -71,6 +79,54 @@
 | `mosquitto/config/mosquitto.conf` | `docker compose restart mosquitto` |
 | `zigbee2mqtt/configuration.example.yaml` | скопіювати в `zigbee2mqtt/data/configuration.yaml` (при зупиненому Z2M) і `docker compose restart zigbee2mqtt` |
 
+## Якщо Zigbee2MQTT не бачить брокер
+
+У логах `z2m: Connecting to MQTT server at mqtt://localhost:1883`, далі
+`MQTT failed to connect, exiting...` — у робочій конфігурації стоїть `localhost`.
+Сервіси вже в одній default-мережі compose, тому достатньо вказати ім'я сервісу:
+
+```bash
+docker compose stop zigbee2mqtt
+sed -i 's|mqtt://localhost:1883|mqtt://mosquitto:1883|' zigbee2mqtt/data/configuration.yaml
+docker compose up -d zigbee2mqtt
+```
+
+Перевірка: `docker compose exec zigbee2mqtt getent hosts mosquitto` повертає IP
+брокера, а `docker compose logs --tail 20 mosquitto` показує нове підключення
+клієнта `zigbee2mqtt`.
+
+Не видаляйте `zigbee2mqtt/data/configuration.yaml`, якщо пристрої вже спарені:
+разом із файлом зникне `network_key`, і пристрої доведеться спарювати заново.
+Без цього файлу Z2M створить його сам із типовими значеннями
+(`mqtt://localhost:1883`, `frontend.enabled: false`), тому копіювання прикладу
+перед першим запуском — обов'язковий крок.
+
+## Якщо не відкривається панель Zigbee2MQTT (`:8080`)
+
+Ознака: у логах немає рядка `z2m: Started frontend on port 8080`, хоча у файлі
+нібито стоїть `enabled: true`. Z2M читає `frontend` лише з **кореня** файлу і
+не попереджає про зайві/невідомі ключі, тому перевірте:
+
+```bash
+docker compose exec zigbee2mqtt sh -c "grep -n -B2 -A3 'frontend' /app/data/configuration.yaml"
+```
+
+- блок має бути на початку рядка без відступів (`frontend:`), а не всередині
+  `advanced:`/`serial:`/`mqtt:`;
+- ключ — `enabled: true` (написане `enable: true` ігнорується без помилки);
+- файл у контейнері (`/app/data/configuration.yaml`) — це саме той, який ви
+  редагуєте (том `./zigbee2mqtt/data`);
+- після правок: `docker compose restart zigbee2mqtt` (для `frontend.*` Z2M
+  вимагає перезапуску — `requiresRestart`).
+
+Правильний фрагмент:
+
+```yaml
+frontend:
+  enabled: true
+  port: 8080
+```
+
 ## Доступ
 
 | Шлях | Призначення | Автентифікація |
@@ -89,7 +145,7 @@
 - **`.env`** — див. вище.
 - **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`, `mosquitto`, `zigbee2mqtt`; порти `80` (редирект), `443`, `1883` (MQTT) і `8080` (панель Z2M); томи `pgdata` (дані БД) і `mosquitto_data` (черги й retained-повідомлення).
 - **`mosquitto/config/mosquitto.conf`** — `listener 1883`, `allow_anonymous true` (перехід на `password_file` описаний у коментарях), `persistence` у `/mosquitto/data`, лог у stdout.
-- **`zigbee2mqtt/data/configuration.yaml`** — робоча конфігурація шлюзу (створюється з прикладу, у git не потрапляє): `mqtt://mosquitto:1883`, `serial.port: /dev/ttyACM0`, `frontend.port: 8080`, згенеровані `pan_id`/`network_key`.
+- **`zigbee2mqtt/data/configuration.yaml`** — робоча конфігурація шлюзу (у git не потрапляє) і єдине джерело налаштувань Z2M: `mqtt.server: mqtt://mosquitto:1883` (ім'я сервісу в мережі compose), `serial.port`/`serial.adapter`, `frontend.enabled: true`, згенеровані `pan_id`/`network_key`. Env-змінних `ZIGBEE2MQTT_CONFIG_*` у compose немає навмисно: Z2M записує їх у цей файл при кожній зміні налаштувань, тому вони перетирали б ваші значення.
 - **`nginx/default.conf`** — `client_max_body_size 10m` (фото), окремий `location` для datasheet з `30m`; `uploads/` змонтовано лише на читання.
 - **`backend/app/config.py`** — шляхи до `uploads/`, ліміти файлів, таймаут SQL-консолі.
 

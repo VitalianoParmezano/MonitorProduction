@@ -36,7 +36,7 @@
 ```
 factory-system/
 ├── docker-compose.yml
-├── .env.example            # POSTGRES_*, READONLY_*, ADMIN_*, APP_TIMEZONE, ZIGBEE_DEVICE, ZIGBEE_ADAPTER
+├── .env.example            # POSTGRES_*, READONLY_*, ADMIN_*, APP_TIMEZONE, ZIGBEE_DEVICE
 ├── .gitignore              # у т.ч. certs/, .env, uploads/
 ├── certs/                  # cert.pem і key.pem (створює людина, не в репозиторії)
 ├── nginx/default.conf
@@ -417,7 +417,7 @@ factory-system/
 Що вже є:
 
 - `mosquitto` у `docker-compose.yml`: `eclipse-mosquitto:2.1.2-alpine`, порт `1883`, конфіг `mosquitto/config/mosquitto.conf` (том `ro`), дані в томі `mosquitto_data`, healthcheck через `mosquitto_sub` на `$SYS/broker/uptime`. Поки облікових записів немає — `allow_anonymous true` у межах локальної мережі; порядок переходу на паролі описаний у коментарях конфіга.
-- `zigbee2mqtt` у `docker-compose.yml`: `koenkk/zigbee2mqtt:2.14`, панель керування на `8080`, `mqtt://mosquitto:1883`, стартує після здорового брокера. USB-адаптер з хоста береться зі змінної `ZIGBEE_DEVICE` (типово `/dev/ttyACM0`) і монтується в контейнер як `/dev/ttyACM0`; тип адаптера — `ZIGBEE_ADAPTER` (типово `zstack`), перекриває `serial.adapter` через `ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER`.
+- `zigbee2mqtt` у `docker-compose.yml`: `koenkk/zigbee2mqtt:2.14`, панель керування на `8080`, стартує після здорового брокера. Усі сервіси в одній default-мережі compose, тому ім'я сервісу `mosquitto` резолвиться з контейнера Z2M (у самому контейнері `localhost` — це Z2M, а не брокер). Єдине джерело налаштувань — `zigbee2mqtt/data/configuration.yaml`: `mqtt.server: mqtt://mosquitto:1883`, `serial.port`/`serial.adapter`, `frontend.enabled: true`. Env-змінних `ZIGBEE2MQTT_CONFIG_*` у compose свідомо немає: Z2M записує їх у файл при кожній зміні налаштувань (з панелі чи через MQTT), тобто вони тихо затирають ваші значення у файлі. USB-адаптер з хоста береться зі змінної `ZIGBEE_DEVICE` (типово `/dev/ttyACM0`) і монтується в контейнер як `/dev/ttyACM0`; якщо адаптер мережевий (`serial.port: tcp://<ip>:6638`), монтування пристрою не потрібне.
 - `zigbee2mqtt/configuration.example.yaml` — приклад конфігурації; копіюється в `zigbee2mqtt/data/configuration.yaml` перед першим запуском (крок у `INSTALLATION.md`). Каталог `data/` у git не потрапляє: Z2M пише туди `configuration.yaml` з мережевим ключем і `database.db`.
 - `backend/app/z2m.py` — заготовка з єдиною функцією:
 
