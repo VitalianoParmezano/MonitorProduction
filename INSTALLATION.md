@@ -6,6 +6,8 @@
 
 - Docker і Docker Compose v2.
 - Власний центр сертифікації (або `mkcert`/`openssl`) для HTTPS — камера працює лише по HTTPS.
+- Zigbee USB-адаптер (CC2531, CC2652, Sonoff ZBDongle-P/E тощо), якщо потрібен Zigbee2MQTT; без нього сервіс `zigbee2mqtt` не запуститься (решта стека працює).
+- Вільні порти: `80`, `443` (веб), `1883` (MQTT), `8080` (панель Zigbee2MQTT).
 
 ## Розгортання
 
@@ -17,7 +19,11 @@
 
    Змінні: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
    `READONLY_USER`, `READONLY_PASSWORD` (роль лише для читання для SQL-консолі),
-   `ADMIN_USER`, `ADMIN_PASSWORD` (HTTP Basic адмінки), `APP_TIMEZONE`.
+   `ADMIN_USER`, `ADMIN_PASSWORD` (HTTP Basic адмінки), `APP_TIMEZONE`,
+   `ZIGBEE_DEVICE` (шлях до Zigbee USB-адаптера на хості, краще
+   `/dev/serial/by-id/usb-...`; дізнатись: `ls -l /dev/serial/by-id/`) і
+   `ZIGBEE_ADAPTER` (`zstack` для CC2531/CC2652/ZBDongle-P, `ember` для
+   ZBDongle-E, також `deconz`, `zigate`, `zboss`).
 
 2. **Створити сертифікати** у `certs/` (людина, не в репозиторії):
 
@@ -30,13 +36,24 @@
    (краще ім'я `monitor.lan`, а не IP). Корінь ЦСК додається в довірені на
    комп'ютерах лінії (у Firefox ще `security.enterprise_roots.enabled = true`).
 
-3. **Підняти стек**:
+3. **Підготувати конфігурацію Zigbee2MQTT** (файл у `data/` Z2M переписує сам,
+   у git його немає, бо там мережевий ключ):
+
+   ```bash
+   mkdir -p zigbee2mqtt/data
+   cp zigbee2mqtt/configuration.example.yaml zigbee2mqtt/data/configuration.yaml
+   ```
+
+   Без цього кроку Z2M підніме панель першого налаштування на порту `8080`,
+   і параметри доведеться вводити в ній.
+
+4. **Підняти стек**:
 
    ```bash
    docker compose up -d --build
    ```
 
-4. Відкрити `https://monitor.lan/`.
+5. Відкрити `https://monitor.lan/`. Панель Zigbee2MQTT — `http://monitor.lan:8080/`.
 
 ## Оновлення після змін
 
@@ -51,6 +68,8 @@
 | `db/init/*.sql` | лише на порожньому томі: `docker compose down -v && docker compose up -d --build` (**дані буде знищено**) |
 | схема на робочій БД | SQL-скрипт із `db/migrations/` застосувати вручну (`docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f ...`), стек не чіпати |
 | `certs/*`, `uploads/*` | нічого: це томи `ro`, достатньо оновити сторінку |
+| `mosquitto/config/mosquitto.conf` | `docker compose restart mosquitto` |
+| `zigbee2mqtt/configuration.example.yaml` | скопіювати в `zigbee2mqtt/data/configuration.yaml` (при зупиненому Z2M) і `docker compose restart zigbee2mqtt` |
 
 ## Доступ
 
@@ -62,11 +81,15 @@
 | `/service-mode/` | вікно «Сервісний режим» (партії) | HTTP Basic (з `.env`) |
 | `/admin/` | адмінка (моделі та техпроцеси, партії, база даних) | HTTP Basic (з `.env`) |
 | `/clock/` | окреме вікно з годинником | — |
+| `http://<адреса>:8080/` | панель Zigbee2MQTT (спарювання пристроїв, налаштування) | — (локальна мережа) |
+| `mqtt://<адреса>:1883` | Mosquitto: брокер для Zigbee2MQTT і майбутнього смартметра | поки анонімно |
 
 ## Конфігурація
 
 - **`.env`** — див. вище.
-- **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`; порти `80` (редирект) і `443`; том `pgdata` для даних БД; закоментований блок Mosquitto `# TODO(Z2M)`.
+- **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`, `mosquitto`, `zigbee2mqtt`; порти `80` (редирект), `443`, `1883` (MQTT) і `8080` (панель Z2M); томи `pgdata` (дані БД) і `mosquitto_data` (черги й retained-повідомлення).
+- **`mosquitto/config/mosquitto.conf`** — `listener 1883`, `allow_anonymous true` (перехід на `password_file` описаний у коментарях), `persistence` у `/mosquitto/data`, лог у stdout.
+- **`zigbee2mqtt/data/configuration.yaml`** — робоча конфігурація шлюзу (створюється з прикладу, у git не потрапляє): `mqtt://mosquitto:1883`, `serial.port: /dev/ttyACM0`, `frontend.port: 8080`, згенеровані `pan_id`/`network_key`.
 - **`nginx/default.conf`** — `client_max_body_size 10m` (фото), окремий `location` для datasheet з `30m`; `uploads/` змонтовано лише на читання.
 - **`backend/app/config.py`** — шляхи до `uploads/`, ліміти файлів, таймаут SQL-консолі.
 

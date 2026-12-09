@@ -51,16 +51,42 @@ services:
     depends_on:
       - backend
 
-  # TODO(Z2M): Mosquitto — додати, коли з'явиться смартметр (розділ 11 README).
-  # mosquitto:
-  #   image: eclipse-mosquitto:2
-  #   restart: unless-stopped
-  #   ports:
-  #     - "1883:1883"
-  #   volumes:
-  #     - ./mosquitto/config:/mosquitto/config:ro
-  #     - mosquitto_data:/mosquitto/data
-  #     - mosquitto_log:/mosquitto/log
+  # MQTT-брокер для Zigbee2MQTT (розділ 11 README).
+  # Конфіг лише на читання, дані (черги, retained) — у томі mosquitto_data.
+  mosquitto:
+    image: eclipse-mosquitto:2.1.2-alpine
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config:ro
+      - mosquitto_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Zigbee-шлюз (розділ 11 README): USB-адаптер з хоста (ZIGBEE_DEVICE)
+  # монтується в контейнер як /dev/ttyACM0, панель керування — http://<адреса хоста>:8080
+  zigbee2mqtt:
+    image: koenkk/zigbee2mqtt:2.14
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: ${APP_TIMEZONE:-Europe/Kyiv}
+      ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER: ${ZIGBEE_ADAPTER:-zstack}
+    volumes:
+      - ./zigbee2mqtt/data:/app/data
+      - /run/udev:/run/udev:ro
+    devices:
+      - ${ZIGBEE_DEVICE:-/dev/ttyACM0}:/dev/ttyACM0
+    depends_on:
+      mosquitto:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  mosquitto_data:

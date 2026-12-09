@@ -5,6 +5,10 @@ certs/
 # uploaded files (photos, datasheets)
 uploads/
 
+# zigbee2mqtt: у data/ лежить configuration.yaml з мережевим ключем і database.db
+zigbee2mqtt/data/*
+!zigbee2mqtt/data/.gitkeep
+
 # python
 __pycache__/
 *.py[cod]

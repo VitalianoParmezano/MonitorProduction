@@ -1,0 +1,42 @@
+# Zigbee2MQTT — приклад конфігурації для стека Monitor Production (розділ 11 README).
+#
+# Скопіювати в data/ ПЕРЕД першим запуском:
+#   mkdir -p zigbee2mqtt/data
+#   cp zigbee2mqtt/configuration.example.yaml zigbee2mqtt/data/configuration.yaml
+#
+# Файл у data/ Z2M переписує сам (панель керування, згенеровані pan_id/network_key),
+# тому його немає в git (.gitignore): у ньому лежить мережевий ключ Zigbee-мережі.
+# Ручні правки робити при зупиненому Z2M, інакше вони будуть перезаписані.
+
+version: 5
+
+mqtt:
+  base_topic: zigbee2mqtt
+  # ім'я сервісу compose; для зовнішніх клієнтів — mqtt://<адреса хоста>:1883
+  server: mqtt://mosquitto:1883
+  # коли в Mosquitto з'являться паролі (див. mosquitto/config/mosquitto.conf):
+  # user: monitor
+  # password: <пароль>
+
+serial:
+  # адаптер змонтований у контейнер як /dev/ttyACM0; шлях на хості — змінна ZIGBEE_DEVICE у .env
+  port: /dev/ttyACM0
+  # перекривається змінною ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER з .env (ZIGBEE_ADAPTER):
+  # zstack — CC2531, CC2652, Sonoff ZBDongle-P; ember — Sonoff ZBDongle-E; також deconz, zigate, zboss
+  adapter: zstack
+
+frontend:
+  enabled: true
+  port: 8080
+
+homeassistant:
+  enabled: false
+
+advanced:
+  # канал Zigbee: 11, 15, 20 або 25 — обрати вільний від Wi-Fi 2.4 ГГц
+  channel: 11
+  # створюються Z2M при першому старті й записуються в цей файл
+  pan_id: GENERATE
+  ext_pan_id: GENERATE
+  network_key: GENERATE
+  log_level: info
