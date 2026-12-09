@@ -31,6 +31,17 @@ MAX_DATASHEET_SIZE = 30 * 1024 * 1024  # 30 МБ
 SQL_TIMEOUT = "3s"
 SQL_MAX_ROWS = 500
 
+# Zigbee2MQTT / MQTT (розділ 11 README): підписник у backend/app/z2m.py.
+# Типові значення працюють усередині Docker (сервіс mosquitto резолвиться за ім'ям).
+MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_USER = os.environ.get("MQTT_USER", "")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")
+MQTT_BASE_TOPIC = os.environ.get("MQTT_BASE_TOPIC", "zigbee2mqtt")
+MQTT_ENABLED = os.environ.get("MQTT_ENABLED", "1") == "1"
+Z2M_METER_DEVICE = os.environ.get("Z2M_METER_DEVICE", "")
+Z2M_STALE_SECONDS = int(os.environ.get("Z2M_STALE_SECONDS", "60"))
+
 
 def ensure_dirs() -> None:
     """Створити директорії для завантажених файлів, якщо їх немає."""

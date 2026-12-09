@@ -329,6 +329,14 @@ def patch_unit_notes(barcode: str, body: PatchUnitNotesBody):
     return _card(barcode)
 
 
+# --- Zigbee2MQTT: живі дані зі смартметра ---
+
+@router.get("/api/z2m/live")
+def z2m_live():
+    """Останні стани пристроїв із MQTT-підписника (z2m.py)."""
+    return z2m.snapshot()
+
+
 # --- Результати ---
 
 @router.post("/api/results")

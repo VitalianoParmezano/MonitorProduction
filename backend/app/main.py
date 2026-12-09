@@ -1,14 +1,31 @@
 """Точка входу FastAPI."""
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from psycopg import errors as pgerrors
 
-from . import config
+from . import config, z2m
 from .routers import admin, public
 
 config.ensure_dirs()
 
-app = FastAPI(title="Monitor Production")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(z2m.run_forever())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="Monitor Production", lifespan=lifespan)
 
 app.include_router(public.router)
 app.include_router(admin.router)
