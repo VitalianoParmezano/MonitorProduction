@@ -6,13 +6,14 @@
   <!-- ІД техоперації жорстко прописаний і збігається з tech_operation.id у БД -->
   <meta name="tech-operation-id" content="1">
   <title>Програмування драйвера</title>
-  <link rel="stylesheet" href="/shared/style.css">
+  <link rel="stylesheet" href="/shared/style.css?v=station-page">
 </head>
-<body>
+<body class="station-page">
   <header class="topbar">
+    <a class="home-link" href="/" aria-label="На головну" title="На головну"></a>
     <div id="clock"></div>
     <div id="station-title">Програмування драйвера</div>
-    <div id="batch-info">Партію не відкрито</div>
+    <div id="batch-info">Замовлення не відкрито</div>
   </header>
 
   <main>
@@ -66,9 +67,9 @@
       const box = document.getElementById("batch-info");
       const b = info && info.batch;
       if (!b) {
-        box.textContent = "Партію не відкрито";
+        box.textContent = "Замовлення не відкрито";
       } else {
-        box.textContent = `Партія №${b.id} — ${b.name}: готово ${b.done} / в процесі ${b.started} / план ${b.planned_qty}`;
+        box.textContent = `${b.name} (ID ${b.id}): готово ${b.done} / розпочато ${b.started} / план ${b.planned_qty}`;
       }
     }
 
@@ -227,7 +228,7 @@
         info = await apiGet(`/api/tech-operations/${OP_ID}`);
         document.getElementById("op-name").textContent = info.name;
         document.getElementById("station-title").textContent = ws
-          ? `Робоче місце №${ws} — ${info.name}`
+          ? `Робоча станція №${ws} — ${info.name}`
           : info.name;
         buildFields();
         renderBatch();

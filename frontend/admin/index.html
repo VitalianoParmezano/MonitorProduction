@@ -4,53 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Адміністрування</title>
-  <link rel="stylesheet" href="/shared/style.css">
+  <link rel="stylesheet" href="/shared/style.css?v=order-column-alignment">
+  <link rel="stylesheet" href="/admin/admin.css?v=order-header-parity">
 </head>
-<body>
+<body class="admin-page">
   <header class="topbar">
-    <div>Адміністрування</div>
-    <div style="margin-left:auto"><a href="/">Назад</a></div>
+    <div class="admin-header">
+      <a class="home-link" href="/" aria-label="На головну" title="На головну"></a>
+      <h1 id="admin-heading">Адміністрування</h1>
+      <div id="admin-order-actions" hidden></div>
+    </div>
   </header>
-  <main class="wide">
+  <main>
     <div class="tabs">
       <button id="tab-models" class="active">Моделі та техпроцеси</button>
-      <button id="tab-batches">Партії</button>
+      <button id="tab-batches">Замовлення</button>
       <button id="tab-db">База даних</button>
     </div>
 
-    <div id="panel-batches" hidden>
-      <section class="card">
-        <h2>Партії</h2>
-        <div id="current-banner" class="norm">Завантаження…</div>
-        <button id="new-batch-btn">Нова партія</button>
-        <button id="close-batch-btn" class="danger">Закрити поточну</button>
-        <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
-          <h3>Нова партія</h3>
-          <label>Назва <input id="nb-name"></label>
-          <label>Модель <select id="nb-model"></select></label>
-          <label>План <input id="nb-plan" type="number" min="0"></label>
-          <label>Примітки <input id="nb-notes"></label>
-          <div class="row">
-            <button id="nb-create" class="primary">Створити</button>
-            <button id="nb-cancel">Скасувати</button>
-          </div>
-        </div>
-      </section>
-      <section class="card">
-        <h3>Усі партії</h3>
-        <table>
-          <thead><tr><th>№</th><th>Назва</th><th>Модель</th><th>Стан</th><th>План</th><th>Розп.</th><th>Готово</th><th>Не відповідає нормам</th><th></th></tr></thead>
-          <tbody id="batches-body"></tbody>
-        </table>
-      </section>
-    </div>
+    <div id="panel-batches" hidden></div>
 
     <div id="panel-models">
+      <div class="model-overview">
           <section class="card">
             <h2>Моделі</h2>
             <div id="models-list"></div>
-            <hr>
-            <h3 id="model-form-title">Додати модель</h3>
+          </section>
+          <section class="card">
+            <h2 id="model-form-title">Додати модель</h2>
             <label>Назва <input id="m-name"></label>
             <label>Datasheet (PDF) <input id="m-datasheet" type="file" accept="application/pdf"></label>
             <div class="row">
@@ -58,6 +39,7 @@
               <button id="m-reset">Очистити</button>
             </div>
           </section>
+      </div>
           <section class="card" id="editor-card" hidden>
             <h2 id="editor-title">Техпроцес моделі</h2>
             <div id="process-editor"></div>
@@ -88,12 +70,12 @@
             <h3>Список світильників</h3>
             <div class="row">
               <label>Пошук <input id="u-q" placeholder="штрихкод або драйвер"></label>
-              <label>Партія <select id="u-batch"><option value="">Усі</option></select></label>
+              <label>Замовлення <select id="u-batch"><option value="">Усі</option></select></label>
               <label>Лише ті, що не відповідають нормам <input id="u-failed" type="checkbox" style="width:auto"></label>
               <button id="u-apply">Застосувати</button>
             </div>
             <table>
-              <thead><tr><th>Штрихкод</th><th>Драйвер</th><th>Партія</th><th>Не відповідає нормам</th><th></th></tr></thead>
+              <thead><tr><th>Штрихкод</th><th>Драйвер</th><th>Замовлення</th><th>Не відповідає нормам</th><th></th></tr></thead>
               <tbody id="u-body"></tbody>
             </table>
           </section>
@@ -101,7 +83,7 @@
             <h3>Конструктор запитів</h3>
             <div class="row">
               <label>Модель <select id="qb-product"><option value="">Усі</option></select></label>
-              <label>Партія <select id="qb-batch"><option value="">Усі</option></select></label>
+              <label>Замовлення <select id="qb-batch"><option value="">Усі</option></select></label>
             </div>
             <label>Характеристика <select id="qb-char"></select></label>
             <label>Умова
@@ -130,6 +112,6 @@
           </section>
     </div>
   </main>
-  <script type="module" src="/admin/index.js"></script>
+  <script type="module" src="/admin/index.js?v=order-header-parity"></script>
 </body>
 </html>

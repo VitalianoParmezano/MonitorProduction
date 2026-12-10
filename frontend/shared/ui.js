@@ -2,6 +2,13 @@
 
 let toastTimer = null;
 
+const orderMessages = new Map([
+  ["Немає відкритої партії", "Немає відкритого замовлення"],
+  ["Модель має партії; видалення неможливе", "У моделі є замовлення, тому її неможливо видалити"],
+  ["Партію не знайдено", "Замовлення не знайдено"],
+  ["Назва партії не може бути порожньою", "Назва замовлення не може бути порожньою"],
+]);
+
 function getToast() {
   let box = document.getElementById("message-toast");
   if (!box) {
@@ -17,7 +24,7 @@ function getToast() {
 // тому контент під ним не зміщується і не перегороджується.
 export function showMessage(text, kind) {
   const box = getToast();
-  box.textContent = text;
+  box.textContent = orderMessages.get(text) ?? text;
   box.className = "toast " + (kind === "err" ? "err" : "ok");
   void box.offsetWidth; // перезапустити CSS-перехід при повторному показі
   box.classList.add("show");

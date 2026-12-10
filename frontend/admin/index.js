@@ -1,9 +1,11 @@
-// Адмінка: партії, моделі з нормами, техпроцеси, база даних (конструктор і SQL-консоль).
+// Адмінка: замовлення, моделі з нормами, техпроцеси, база даних (конструктор і SQL-консоль).
 import { apiGet } from "/shared/api.js";
-import { renderCard } from "/shared/card.js";
+import { renderCard } from "/shared/card.js?v=order-id";
 import { createProcessEditor } from "./process-editor.js";
-import { showMessage, el } from "/shared/ui.js";
+import { showMessage, el } from "/shared/ui.js?v=order-terms";
 import { bindEnter } from "/shared/scanner.js";
+import { mountOrders } from "/shared/orders.js?v=order-table";
+import { showDialog } from "/shared/dialog.js?v=action-order";
 
 // HTTP Basic: браузер сам показує вікно входу при 401.
 async function adminFetch(path, opts = {}) {
@@ -40,12 +42,16 @@ const state = {
 // --- Вкладки ---
 
 function switchTab(name) {
+  const showingOrders = name === "batches";
   document.getElementById("tab-models").classList.toggle("active", name === "models");
-  document.getElementById("tab-batches").classList.toggle("active", name === "batches");
+  document.getElementById("tab-batches").classList.toggle("active", showingOrders);
   document.getElementById("tab-db").classList.toggle("active", name === "db");
   document.getElementById("panel-models").hidden = name !== "models";
-  document.getElementById("panel-batches").hidden = name !== "batches";
+  document.getElementById("panel-batches").hidden = !showingOrders;
   document.getElementById("panel-db").hidden = name !== "db";
+  document.getElementById("admin-heading").hidden = showingOrders;
+  document.getElementById("admin-order-actions").hidden = !showingOrders;
+  document.body.classList.toggle("admin-showing-orders", showingOrders);
 }
 
 document.getElementById("tab-models").addEventListener("click", () => switchTab("models"));
@@ -57,7 +63,14 @@ document.getElementById("tab-db").addEventListener("click", () => switchTab("db"
 async function init() {
   try {
     // Одразу запит до /api/admin/*, щоб браузер показав вікно входу.
-    await loadBatches();
+    await mountOrders(document.getElementById("panel-batches"), {
+      actionHost: document.getElementById("admin-order-actions"),
+      getProducts: () => state.products,
+      onOrdersLoaded: (orders) => {
+        state.batches = orders;
+        populateBatchSelects();
+      },
+    });
     await loadProducts();
     await loadTechOperations();
     await loadUnitBatchOptions();
@@ -83,75 +96,7 @@ function opName(id) {
 init();
 
 
-// --- Партії ---
-
-async function loadBatches() {
-  state.batches = await aGet("/api/admin/batches");
-  renderCurrentBanner();
-  renderBatches();
-  populateBatchSelects();
-}
-
-function renderCurrentBanner() {
-  const box = document.getElementById("current-banner");
-  const open = state.batches.find((b) => b.status === "open");
-  if (!open) {
-    box.textContent = "Партію не відкрито";
-    return;
-  }
-  box.textContent = `Партія №${open.id} — ${open.name} · модель ${open.product_name} · ` +
-    `готово ${open.done} / не відповідає нормам ${open.with_defect} / розпочато ${open.started} / план ${open.planned_qty}`;
-}
-
-function renderBatches() {
-  const tbody = document.getElementById("batches-body");
-  tbody.textContent = "";
-  for (const b of state.batches) {
-    const tr = document.createElement("tr");
-    tr.appendChild(el("td", { text: String(b.id) }));
-    tr.appendChild(el("td", { text: b.name }));
-    tr.appendChild(el("td", { text: b.product_name }));
-    tr.appendChild(el("td", { text: b.status === "open" ? "відкрита" : "закрита" }));
-    tr.appendChild(el("td", { text: String(b.planned_qty) }));
-    tr.appendChild(el("td", { text: String(b.started) }));
-    tr.appendChild(el("td", { text: String(b.done) }));
-    tr.appendChild(el("td", { text: String(b.with_defect) }));
-
-    const actions = el("td");
-    if (b.status !== "open") {
-      const openBtn = el("button", { text: "Зробити поточною" });
-      openBtn.addEventListener("click", async () => {
-        if (!confirm(`Зробити поточною партію №${b.id} — ${b.name}?`)) return;
-        try { await aPost(`/api/admin/batches/${b.id}/open`); showMessage("Партію відкрито", "ok"); await loadBatches(); }
-        catch (e) { showMessage(e.message, "err"); }
-      });
-      actions.appendChild(openBtn);
-    }
-    const editBtn = el("button", { text: "Редагувати" });
-    editBtn.addEventListener("click", () => editBatch(b));
-    actions.appendChild(editBtn);
-    tr.appendChild(actions);
-    tbody.appendChild(tr);
-  }
-}
-
-async function editBatch(b) {
-  const name = prompt("Назва партії", b.name);
-  if (name == null) return;
-  const plan = prompt("План", String(b.planned_qty));
-  if (plan == null) return;
-  const planned = parseInt(plan, 10);
-  if (!Number.isFinite(planned) || planned < 0) { showMessage("План має бути ≥ 0", "err"); return; }
-  const notes = prompt("Примітки", b.notes || "");
-  if (notes == null) return;
-  try {
-    await aPatch(`/api/admin/batches/${b.id}`, { name, planned_qty: planned, notes });
-    showMessage("Партію оновлено", "ok");
-    await loadBatches();
-  } catch (e) {
-    showMessage(e.message, "err");
-  }
-}
+// --- Замовлення ---
 
 function populateBatchSelects() {
   const uBatch = document.getElementById("u-batch");
@@ -166,66 +111,13 @@ function populateBatchSelects() {
   qbBatch.appendChild(qAll);
   for (const b of state.batches) {
     const o1 = document.createElement("option");
-    o1.value = String(b.id); o1.textContent = `Партія №${b.id} — ${b.name}`;
+    o1.value = String(b.id); o1.textContent = `${b.name} (ID ${b.id})`;
     const o2 = document.createElement("option");
-    o2.value = String(b.id); o2.textContent = `Партія №${b.id} — ${b.name}`;
+    o2.value = String(b.id); o2.textContent = `${b.name} (ID ${b.id})`;
     uBatch.appendChild(o1);
     qbBatch.appendChild(o2);
   }
 }
-
-// Нова партія
-document.getElementById("new-batch-btn").addEventListener("click", () => {
-  document.getElementById("new-batch-form").hidden = false;
-  populateModelSelect();
-});
-document.getElementById("nb-cancel").addEventListener("click", () => {
-  document.getElementById("new-batch-form").hidden = true;
-});
-
-function populateModelSelect() {
-  const sel = document.getElementById("nb-model");
-  sel.textContent = "";
-  for (const p of state.products) {
-    const opt = document.createElement("option");
-    opt.value = String(p.id);
-    opt.textContent = p.name;
-    sel.appendChild(opt);
-  }
-}
-
-document.getElementById("nb-create").addEventListener("click", async () => {
-  const name = document.getElementById("nb-name").value.trim();
-  const id_product = parseInt(document.getElementById("nb-model").value, 10);
-  const planned_qty = parseInt(document.getElementById("nb-plan").value, 10);
-  const notes = document.getElementById("nb-notes").value.trim() || null;
-  if (!name) { showMessage("Введіть назву партії", "err"); return; }
-  if (!id_product) { showMessage("Оберіть модель", "err"); return; }
-  if (!Number.isFinite(planned_qty) || planned_qty < 0) { showMessage("План має бути ≥ 0", "err"); return; }
-  try {
-    await aPost("/api/admin/batches", { name, id_product, planned_qty, notes });
-    document.getElementById("new-batch-form").hidden = true;
-    document.getElementById("nb-name").value = "";
-    document.getElementById("nb-plan").value = "";
-    document.getElementById("nb-notes").value = "";
-    showMessage("Партію створено", "ok");
-    await loadBatches();
-  } catch (e) {
-    showMessage(e.message, "err");
-  }
-});
-
-document.getElementById("close-batch-btn").addEventListener("click", async () => {
-  if (!confirm("Закрити поточну партію?")) return;
-  try {
-    await aPost("/api/admin/batches/close");
-    showMessage("Партію закрито", "ok");
-    await loadBatches();
-  } catch (e) {
-    showMessage(e.message, "err");
-  }
-});
-
 
 // --- Моделі ---
 
@@ -255,7 +147,12 @@ function renderModels() {
     const renameBtn = document.createElement("button");
     renameBtn.textContent = "Перейменувати";
     renameBtn.addEventListener("click", async () => {
-      const name = prompt("Нова назва", p.name);
+      const result = await showDialog({
+        title: "Перейменувати модель",
+        action: "Зберегти",
+        fields: [{ name: "name", label: "Нова назва", value: p.name, required: "" }],
+      });
+      const name = result?.get("name");
       if (name == null || !name.trim()) return;
       try {
         await aPut(`/api/admin/products/${p.id}`, { name: name.trim() });
@@ -267,7 +164,7 @@ function renderModels() {
     const delBtn = document.createElement("button");
     delBtn.textContent = "Видалити";
     delBtn.addEventListener("click", async () => {
-      if (!confirm(`Видалити модель «${p.name}»?`)) return;
+      if (!await showDialog({ title: `Видалити модель «${p.name}»?`, action: "Видалити", danger: true })) return;
       try {
         await aDelete(`/api/admin/products/${p.id}`);
         showMessage("Модель видалено", "ok");
@@ -297,12 +194,12 @@ async function selectModel(id) {
   document.getElementById("editor-card").hidden = false;
   document.getElementById("norms-card").hidden = false;
 
-  // Попередження, якщо в моделі вже є партії.
+  // Попередження, якщо в моделі вже є замовлення.
   const hasBatches = state.batches.some((b) => b.id_product === id);
   const warn = document.getElementById("pe-warning");
   if (hasBatches) {
     const ids = state.batches.filter((b) => b.id_product === id).map((b) => b.id).join(", №");
-    warn.textContent = `Зміна вплине на партії: №${ids}. Кількість «готових» може змінитися.`;
+    warn.textContent = `Зміна вплине на замовлення з ID ${ids}. Кількість «готових» може змінитися.`;
     warn.hidden = false;
   } else {
     warn.hidden = true;
@@ -535,7 +432,10 @@ function renderUnits(items) {
     openBtn.addEventListener("click", () => showUnitCard(u.barcode));
     const delBtn = el("button", { text: "Видалити" });
     delBtn.addEventListener("click", async () => {
-      if (!confirm(`Буде видалено світильник ${u.barcode}, усі його результати та фото.`)) return;
+      if (!await showDialog({
+        title: `Буде видалено світильник ${u.barcode}, усі його результати та фото.`,
+        action: "Видалити", danger: true,
+      })) return;
       try {
         await aDelete(`/api/admin/units/${encodeURIComponent(u.barcode)}`);
         showMessage("Видалено", "ok");
@@ -561,7 +461,12 @@ async function showUnitCard(barcode) {
 
     const editBarcode = el("button", { text: "Змінити штрихкод" });
     editBarcode.addEventListener("click", async () => {
-      const nb = prompt("Новий штрихкод", card.barcode);
+      const result = await showDialog({
+        title: "Змінити штрихкод",
+        action: "Зберегти",
+        fields: [{ name: "barcode", label: "Новий штрихкод", value: card.barcode, required: "" }],
+      });
+      const nb = result?.get("barcode");
       if (nb == null || !nb.trim()) return;
       try {
         await aPatch(`/api/admin/units/${encodeURIComponent(card.barcode)}`, { barcode: nb.trim() });
@@ -572,7 +477,12 @@ async function showUnitCard(barcode) {
 
     const editDriver = el("button", { text: "Змінити штрихкод драйвера" });
     editDriver.addEventListener("click", async () => {
-      const drv = prompt("Штрихкод драйвера");
+      const result = await showDialog({
+        title: "Змінити штрихкод драйвера",
+        action: "Зберегти",
+        fields: [{ name: "barcode", label: "Штрихкод драйвера", required: "" }],
+      });
+      const drv = result?.get("barcode");
       if (drv == null || !drv.trim()) return;
       try {
         await aPut(`/api/admin/units/${encodeURIComponent(card.barcode)}/driver`, { value_text: drv.trim() });
@@ -583,7 +493,10 @@ async function showUnitCard(barcode) {
 
     const delBtn = el("button", { text: "Видалити світильник", class: "danger" });
     delBtn.addEventListener("click", async () => {
-      if (!confirm(`Буде видалено світильник ${card.barcode}, усі його результати та фото.`)) return;
+      if (!await showDialog({
+        title: `Буде видалено світильник ${card.barcode}, усі його результати та фото.`,
+        action: "Видалити світильник", danger: true,
+      })) return;
       try {
         await aDelete(`/api/admin/units/${encodeURIComponent(card.barcode)}`);
         box.textContent = "";
