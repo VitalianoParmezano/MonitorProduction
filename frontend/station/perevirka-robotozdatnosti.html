@@ -56,6 +56,10 @@
 
     let info = null; // відповідь GET /api/tech-operations/{OP_ID}
     let photoState = null;
+    let elecBox = null;
+
+    // Як часто перечитувати показники смартметра для екрана.
+    const ELECTRICAL_POLL_MS = 2000;
 
     setInterval(() => {
       document.getElementById("clock").textContent = new Date().toLocaleTimeString("uk-UA");
@@ -79,10 +83,13 @@
       }
     }
 
-    // Поля будуються за характеристиками техоперації з БД: характеристика 4
-    // «Фото» дає відео з камери, числові (напруга, струм) прийдуть із Z2M.
+    // Поля будуються за характеристиками техоперації з БД: числові (напруга,
+    // струм) показуються живими зі смартметра Z2M, характеристика 4 «Фото»
+    // дає відео з камери.
     function buildFields() {
       fieldsBox.textContent = "";
+      const numeric = info.characteristics.filter(isNumeric);
+      if (numeric.length) buildElectricalPanel(numeric);
       const photoChar = info.characteristics.find(isPhoto);
       if (photoChar) buildPhotoPanel(photoChar);
     }
@@ -97,23 +104,90 @@
       return null;
     }
 
-    // Електричні параметри показуються, лише якщо результати вже є в картці.
-    function renderElectrical(c) {
-      const box = document.getElementById("elec-params");
-      if (!box) return;
-      const numeric = info.characteristics.filter(isNumeric);
+    // --- Електричні параметри: живі значення зі смартметра Zigbee2MQTT ---
+
+    function buildElectricalPanel(numeric) {
+      const box = document.createElement("div");
+
+      const title = document.createElement("div");
+      title.className = "hint";
+      title.textContent = "Електричні параметри (Zigbee2MQTT)";
+
+      const values = document.createElement("div");
+      values.className = "elec-values";
+      values.id = "elec-params";
+
+      const status = document.createElement("div");
+      status.className = "hint";
+      status.id = "elec-status";
+
+      const saved = document.createElement("div");
+      saved.className = "hint";
+      saved.id = "elec-saved";
+
+      box.append(title, values, status, saved);
+      fieldsBox.appendChild(box);
+      elecBox = { numeric, values, status, saved };
+      renderLive(null);
+    }
+
+    // Прибирає шум float (180 * 0.001 -> 0.18000000000000002).
+    function formatNumber(v) {
+      if (v == null) return "—";
+      return String(Math.round(v * 1000) / 1000);
+    }
+
+    // Живі значення: прочерки, поки смартметр не надіслав жодного числа.
+    function renderLive(snap) {
+      if (!elecBox) return;
+      const values = (snap && snap.values) || {};
+      elecBox.values.textContent = elecBox.numeric
+        .map((ch) => {
+          const v = values[String(ch.id)];
+          if (v == null) return `${ch.name}: —`;
+          return `${ch.name}: ${formatNumber(v)}${ch.unit ? " " + ch.unit : ""}`;
+        })
+        .join(" · ");
+      elecBox.status.textContent = liveStatus(snap);
+    }
+
+    function liveStatus(snap) {
+      if (!snap || !snap.device) {
+        return "Z2M: даних немає — смартметр ще не публікував значення";
+      }
+      // Модель із basic cluster показуємо поруч із назвою: у мережі може бути
+      // кілька пристроїв з однаковими friendly name у різних партіях.
+      const who = snap.model ? `${snap.device} (${snap.model})` : snap.device;
+      const age = snap.age_seconds == null ? "час невідомий" : `${formatNumber(snap.age_seconds)} с тому`;
+      if (snap.online === false) return `Z2M: ${who} офлайн, останнє оновлення ${age}`;
+      if (snap.stale) {
+        return `Z2M: ${who} — дані застаріли (${age}, поріг ${snap.stale_after_seconds} с)`;
+      }
+      return `Z2M: ${who} — оновлено ${age}`;
+    }
+
+    async function refreshElectrical() {
+      if (!elecBox || document.hidden) return;
+      try {
+        renderLive(await apiGet("/api/z2m/electrical"));
+      } catch {
+        /* тимчасова помилка мережі: лишаємо попередні значення */
+      }
+    }
+
+    // Записані в БД значення цієї техоперації разом зі статусом норми.
+    function renderSaved(c) {
+      if (!elecBox) return;
       const parts = [];
-      for (const ch of numeric) {
+      for (const ch of elecBox.numeric) {
         const found = findCharacteristicInCard(c, ch.id);
         if (found && found.value_number != null) {
           const status = found.is_ok === false ? "поза нормою"
             : found.is_ok === true ? "в нормі" : "норму не задано";
-          parts.push(`${found.name}: ${found.value_number} ${found.unit || ""} (${status})`.trim());
+          parts.push(`${found.name}: ${formatNumber(found.value_number)} ${found.unit || ""} (${status})`.trim());
         }
       }
-      box.textContent = parts.length
-        ? parts.join(" · ")
-        : "Електричні параметри: Z2M ще не підключено";
+      elecBox.saved.textContent = parts.length ? `Записано: ${parts.join(" · ")}` : "";
     }
 
     async function lookupBarcode() {
@@ -127,13 +201,13 @@
       try {
         const card = await apiGet(`/api/units/${encodeURIComponent(barcode)}`);
         hideMessage();
-        renderElectrical(card);
+        renderSaved(card);
         focusAndSelect(barcodeInput);
       } catch (e) {
         if (e.status === 404) {
           if (info.is_first_for_open_batch) {
             showMessage("Новий світильник буде створено", "ok");
-            renderElectrical(null);
+            renderSaved(null);
             focusAndSelect(barcodeInput);
           } else {
             showMessage("Штрихкод не знайдено", "err");
@@ -166,16 +240,11 @@
       const select = document.createElement("select");
       selectLabel.appendChild(select);
 
-      const elec = document.createElement("div");
-      elec.className = "hint";
-      elec.id = "elec-params";
-      elec.textContent = "Електричні параметри: Z2M ще не підключено";
-
-      box.append(video, canvas, selectLabel, elec);
+      box.append(video, canvas, selectLabel);
       fieldsBox.appendChild(box);
 
       const currentDeviceId = localStorage.getItem("cameraDeviceId") || null;
-      photoState = { photoChar, video, canvas, select, elec, stream: null, currentDeviceId };
+      photoState = { photoChar, video, canvas, select, stream: null, currentDeviceId };
 
       async function listCameras() {
         try {
@@ -255,7 +324,8 @@
           const c = await apiPostForm("/api/results/photo", fd);
           showMessage("Зафіксовано", "ok");
           playSound("ok");
-          renderElectrical(c);
+          renderSaved(c);
+          refreshElectrical();
           barcodeInput.value = "";
           focusAndSelect(barcodeInput);
           refreshBatch();
@@ -309,12 +379,17 @@
         buildFields();
         renderBatch();
         focusAndSelect(barcodeInput);
+        refreshElectrical();
       } catch (e) {
         document.body.textContent = e.status === 404 ? "Техоперацію не знайдено" : e.message;
       }
     })();
 
     setInterval(refreshBatch, 7000);
+    setInterval(refreshElectrical, ELECTRICAL_POLL_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshElectrical();
+    });
   </script>
 </body>
 </html>

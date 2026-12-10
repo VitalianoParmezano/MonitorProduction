@@ -217,6 +217,7 @@ def write_electrical_values(conn, unit_id: int, id_tech_operation: int, params: 
             (unit_id, cid, value),
         )
 
+
 def _characteristics_by_id(conn, id_tech_operation) -> dict:
     rows = conn.execute(
         "SELECT id, name, unit FROM tech_characteristics WHERE id_tech_operation = %s ORDER BY id",

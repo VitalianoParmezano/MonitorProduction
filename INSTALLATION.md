@@ -100,6 +100,56 @@ docker compose up -d zigbee2mqtt
 (`mqtt://localhost:1883`, `frontend.enabled: false`), тому копіювання прикладу
 перед першим запуском — обов'язковий крок.
 
+## Якщо на екрані «Перевірка роботоздатності» немає напруги й струму
+
+Екран опитує `GET /api/z2m/electrical` кожні 2 секунди; під числами видно
+пристрій і вік даних, тож причина видна одразу («даних немає», «дані
+застаріли», «офлайн»). Перевірка по черзі:
+
+```bash
+# 1. що бекенд бачить у MQTT (сирі значення пристроїв)
+curl -k https://localhost/api/z2m/live
+
+# 2. емуляція метра, якщо реального ще немає (напруга в мВ, струм у мА).
+#    Поле model додано, щоб працював вибір за Z2M_METER_MODEL:
+docker compose exec mosquitto mosquitto_pub -t "zigbee2mqtt/SmartMeter" -m '{"voltage":230500,"current":180,"model":"SGM01"}'
+
+# 3. те саме у форматі екрана: ключі — id характеристик, значення у В/А
+curl -k https://localhost/api/z2m/electrical
+```
+
+Очікувана відповідь кроку 3:
+`{"available":true,"device":"SmartMeter","online":true,"stale":false,...,"values":{"5":230.5,"6":0.18}}`.
+
+- Порожній `devices` у `/api/z2m/live` — підписник не бачить повідомлень:
+  `docker compose logs backend | grep "Z2M:"` має показати `Z2M: підписник стартує …`
+  і `Z2M: <пристрій> -> {...}`.
+- Числа є, а на екрані прочерки — відкрито іншу техоперацію (значення
+  мапляться лише на характеристики 5 і 6) або дані старші за
+  `Z2M_STALE_SECONDS` (тоді під числами написано «дані застаріли»).
+- У `values` числа в мВ/мА замість В/А — змініть множник у `METER_FIELDS`
+  (`backend/app/z2m.py`) і `docker compose up -d --build backend`.
+- Пристрій не той (у мережі кілька Zigbee-пристроїв): вибір іде **лише за
+  моделлю** — `Z2M_METER_MODEL` (підрядок без регістру в `model`/`model_id`
+  із basic cluster або в полі `model` самого стану). Порожнє значення =
+  перший пристрій із полями voltage/current; friendly name у виборі не
+  бере участі. Подивитися, які моделі бачить бекенд:
+
+  ```bash
+  curl -k https://localhost/api/z2m/live
+  docker compose exec mosquitto mosquitto_sub -t "zigbee2mqtt/bridge/devices" -C 1
+  ```
+
+  Якщо `Z2M_METER_MODEL` задано, емуляція теж має передавати модель —
+  додайте `"model":"<значення Z2M_METER_MODEL>"` у payload `mosquitto_pub`.
+  У логах вибір видно так: `Z2M: пристрої в мережі (3): ...`, а якщо моделі
+  відповідають кілька пристроїв — попередження `під вибір підходять кілька
+  пристроїв (...)`. Якщо моделі немає ні в `bridge/devices`, ні в стані —
+  попередження `Z2M_METER_MODEL=... поки не застосовується` (працює
+  авто-вибір). Порог застарілості змінюється `Z2M_STALE_SECONDS`
+  (типово 60); після правки `.env` — `docker compose up -d backend`, змінні
+  вже прокинуті в контейнер у `docker-compose.yml`.
+
 ## Якщо не відкривається панель Zigbee2MQTT (`:8080`)
 
 Ознака: у логах немає рядка `z2m: Started frontend on port 8080`, хоча у файлі

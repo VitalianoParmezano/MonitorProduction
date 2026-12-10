@@ -39,7 +39,12 @@ MQTT_USER = os.environ.get("MQTT_USER", "")
 MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")
 MQTT_BASE_TOPIC = os.environ.get("MQTT_BASE_TOPIC", "zigbee2mqtt")
 MQTT_ENABLED = os.environ.get("MQTT_ENABLED", "1") == "1"
-Z2M_METER_DEVICE = os.environ.get("Z2M_METER_DEVICE", "")
+# Вибір смартметра, коли в мережі кілька Zigbee-пристроїв (розділ 11 README).
+# Z2M_METER_MODEL — підрядок без регістру в моделі пристрою: model/model_id із
+# basic cluster (Z2M віддає їх у zigbee2mqtt/bridge/devices) або поле model у
+# самому стані. Порожньо = перший пристрій, що віддає напругу й струм.
+# Friendly name для вибору не використовується — це лише назва в логах та API.
+Z2M_METER_MODEL = os.environ.get("Z2M_METER_MODEL", "")
 Z2M_STALE_SECONDS = int(os.environ.get("Z2M_STALE_SECONDS", "60"))
 
 

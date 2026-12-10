@@ -92,6 +92,9 @@ button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .hint { color: var(--muted); font-size: 14px; margin: 8px 0; }
 
+/* Живі показники смартметра на екрані техоперації (напруга, струм). */
+.elec-values { font-size: 20px; font-weight: 600; margin: 4px 0 0; }
+
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .row > * { flex: 1; min-width: 120px; }
 

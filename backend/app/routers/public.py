@@ -337,6 +337,16 @@ def z2m_live():
     return z2m.snapshot()
 
 
+@router.get("/api/z2m/electrical")
+def z2m_electrical():
+    """Поточні напруга/струм смартметра для екрана техоперації (розділ 11 README).
+
+    Значення повертаються в одиницях характеристик, ключі — id характеристик,
+    тому фронтенд не знає ні назв полів Z2M, ні множників.
+    """
+    return z2m.electrical_snapshot()
+
+
 # --- Результати ---
 
 @router.post("/api/results")
@@ -409,5 +419,3 @@ async def post_photo(
             pass
 
     return _card(barcode.strip())
-
-
