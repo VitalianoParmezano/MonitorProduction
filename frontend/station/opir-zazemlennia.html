@@ -29,8 +29,6 @@
 
       <div id="fields" style="margin-top:14px"></div>
 
-      <div id="live-box" style="margin-top:14px"></div>
-
       <div class="row" style="margin-top:14px">
         <button id="submit-btn" class="primary">Зберегти</button>
       </div>
@@ -42,12 +40,10 @@
     // Сторінка обслуговує лише цю техоперацію, тому ?op= в адресі не потрібен.
     const OP_ID = 3;
 
-    // Група показників у бекенді (z2m.SENSOR_GROUPS): вимірювач опору заземлення.
-    // Сторінка не знає ні назв полів Z2M, ні множників — отримує значення
-    // одразу в одиницях характеристик, ключі — id характеристик.
-    const SENSOR_GROUP = "ground";
-    // Як часто перечитувати показники пристрою для екрана.
-    const SENSOR_POLL_MS = 2000;
+    // Показники Z2M на цій сторінці поки не показуються: вимірювача опору
+    // заземлення ще немає. Бекенд готовий (GET /api/z2m/sensors/ground, група
+    // ground у z2m.SENSOR_GROUPS) — коли пристрій з'явиться, панель живих
+    // значень можна повернути за зразком perevirka-robotozdatnosti.html.
 
     import { apiGet, apiPost } from "/shared/api.js";
     import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js?v=order-terms";
@@ -63,8 +59,6 @@
 
     let info = null; // відповідь GET /api/tech-operations/{OP_ID}
     let fieldInputs = [];
-    let liveSnap = null; // останній знімок GET /api/z2m/sensors/{SENSOR_GROUP}
-    let livePanel = null; // елементи панелі живих показників
 
     setInterval(() => {
       document.getElementById("clock").textContent = new Date().toLocaleTimeString("uk-UA");
@@ -113,107 +107,6 @@
       const first = fieldInputs[0];
       if (first) focusAndSelect(first.input);
       else focusAndSelect(barcodeInput);
-    }
-
-    // --- Живі показники пристрою Zigbee2MQTT (вимірювач опору заземлення) ---
-
-    function numericFields() {
-      return fieldInputs.filter((f) => isNumeric(f.c));
-    }
-
-    // Прибирає шум float (12 * 1.0 -> 12, 4.2 * 0.001 -> 0.004).
-    function formatNumber(v) {
-      if (v == null) return "—";
-      return String(Math.round(v * 1000) / 1000);
-    }
-
-    function buildLivePanel() {
-      const box = document.getElementById("live-box");
-
-      const title = document.createElement("div");
-      title.className = "hint";
-      title.textContent = "Опір заземлення (Zigbee2MQTT)";
-
-      const values = document.createElement("div");
-      values.className = "elec-values";
-
-      const status = document.createElement("div");
-      status.className = "hint";
-
-      const row = document.createElement("div");
-      row.className = "row";
-      const applyBtn = document.createElement("button");
-      applyBtn.type = "button";
-      applyBtn.textContent = "Підставити";
-      applyBtn.title = "Заповнити поля свіжими значеннями пристрою";
-      row.append(applyBtn);
-
-      box.append(title, values, status, row);
-      applyBtn.addEventListener("click", applyLive);
-
-      livePanel = { values, status, applyBtn };
-      renderLive(null);
-    }
-
-    // Живі значення: прочерки, поки пристрій не надіслав жодного числа.
-    function renderLive(snap) {
-      liveSnap = snap;
-      if (!livePanel) return;
-      const values = (snap && snap.values) || {};
-      livePanel.values.textContent = numericFields()
-        .map((f) => {
-          const v = values[String(f.c.id)];
-          if (v == null) return `${f.c.name}: —`;
-          return `${f.c.name}: ${formatNumber(v)}${f.c.unit ? " " + f.c.unit : ""}`;
-        })
-        .join(" · ") || "—";
-      livePanel.status.textContent = liveStatus(snap);
-      // Підставити можна лише свіжі значення: те саме правило, за яким
-      // z2m.read_sensor_params() пише їх у БД.
-      livePanel.applyBtn.disabled = !(snap && snap.available);
-    }
-
-    function liveStatus(snap) {
-      if (!snap || !snap.device) {
-        return "Z2M: даних немає — вимірювач опору заземлення ще не публікував значення";
-      }
-      // Модель показуємо поруч із назвою: пристроїв у мережі може бути кілька.
-      const who = snap.model ? `${snap.device} (${snap.model})` : snap.device;
-      const age = snap.age_seconds == null ? "час невідомий" : `${formatNumber(snap.age_seconds)} с тому`;
-      if (snap.online === false) return `Z2M: ${who} офлайн, останнє оновлення ${age}`;
-      if (snap.stale) {
-        return `Z2M: ${who} — дані застаріли (${age}, поріг ${snap.stale_after_seconds} с)`;
-      }
-      return `Z2M: ${who} — оновлено ${age}`;
-    }
-
-    // Підстановка лише за кнопкою: інакше полінг перезаписував би ручний ввід
-    // (оператор може вимірювати опір і переносним приладом).
-    function applyLive() {
-      const values = (liveSnap && liveSnap.values) || {};
-      let filled = 0;
-      for (const f of numericFields()) {
-        const v = values[String(f.c.id)];
-        if (v == null) continue;
-        f.input.value = formatNumber(v);
-        filled += 1;
-      }
-      if (!filled) {
-        showMessage("Немає свіжих показників для підстановки", "err");
-        return;
-      }
-      hideMessage();
-      const first = numericFields()[0];
-      if (first) focusAndSelect(first.input);
-    }
-
-    async function refreshLive() {
-      if (!livePanel || document.hidden) return;
-      try {
-        renderLive(await apiGet(`/api/z2m/sensors/${SENSOR_GROUP}`));
-      } catch {
-        /* тимчасова помилка мережі: лишаємо попередні значення */
-      }
     }
 
     async function lookupBarcode() {
@@ -341,20 +234,14 @@
           ? `Робоча станція №${ws} — ${info.name}`
           : info.name;
         buildFields();
-        buildLivePanel();
         renderBatch();
         focusAndSelect(barcodeInput);
-        refreshLive();
       } catch (e) {
         document.body.textContent = e.status === 404 ? "Техоперацію не знайдено" : e.message;
       }
     })();
 
     setInterval(refreshBatch, 7000);
-    setInterval(refreshLive, SENSOR_POLL_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) refreshLive();
-    });
   </script>
 </body>
 </html>
