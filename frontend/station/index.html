@@ -3,35 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Техоперація</title>
+  <title>Сторінка техоперації</title>
   <link rel="stylesheet" href="/shared/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div id="clock"></div>
-    <div id="station-title"></div>
-    <div id="batch-info">Партію не відкрито</div>
-  </header>
-
-  <main>
-    <section class="card">
-      <h2 id="op-name">Завантаження…</h2>
-
+  <main class="entry">
+    <div class="card">
+      <h1>Сторінка техоперації</h1>
+      <div id="msg" class="hint">Переходимо…</div>
       <div class="row">
-        <label>Штрихкод світильника
-          <input id="barcode" data-scan autocomplete="off">
-        </label>
-        <button id="enter-btn" class="primary" style="flex:0 0 auto">Ввести</button>
+        <a class="button" href="/">На головну</a>
       </div>
-
-      <div id="fields" style="margin-top:14px"></div>
-
-      <div class="row" style="margin-top:14px">
-        <button id="submit-btn" class="primary">Зберегти</button>
-      </div>
-    </section>
+    </div>
   </main>
 
-  <script type="module" src="/station/index.js"></script>
+  <script type="module">
+    // Кожної техоперації — окрема сторінка, ІД прописаний усередині неї.
+    // Цей файл лише переадресовує старі адреси виду /station/?op=<ід>&ws=<номер>.
+    const OPERATION_PAGES = {
+      1: "/station/prohramuvannia-draivera.html",
+      2: "/station/opir-izoliatsii.html",
+      3: "/station/opir-zazemlennia.html",
+      4: "/station/perevirka-robotozdatnosti.html",
+    };
+
+    const params = new URLSearchParams(location.search);
+    const opId = parseInt(params.get("op"), 10);
+    const ws = params.get("ws");
+    const page = OPERATION_PAGES[opId];
+
+    if (page) {
+      location.replace(ws ? `${page}?ws=${encodeURIComponent(ws)}` : page);
+    } else {
+      document.getElementById("msg").textContent =
+        "Техоперацію не вказано — відкрийте робоче місце з головної сторінки";
+    }
+  </script>
 </body>
 </html>

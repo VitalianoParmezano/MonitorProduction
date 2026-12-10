@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- ІД техоперації жорстко прописаний і збігається з tech_operation.id у БД -->
+  <meta name="tech-operation-id" content="3">
+  <title>Опір заземлення</title>
+  <link rel="stylesheet" href="/shared/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div id="clock"></div>
+    <div id="station-title">Опір заземлення</div>
+    <div id="batch-info">Партію не відкрито</div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2 id="op-name">Опір заземлення</h2>
+
+      <div class="row">
+        <label>Штрихкод світильника
+          <input id="barcode" data-scan autocomplete="off">
+        </label>
+        <button id="enter-btn" class="primary" style="flex:0 0 auto">Ввести</button>
+      </div>
+
+      <div id="fields" style="margin-top:14px"></div>
+
+      <div class="row" style="margin-top:14px">
+        <button id="submit-btn" class="primary">Зберегти</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    // ІД техоперації жорстко прописаний і збігається з tech_operation.id у БД.
+    // Сторінка обслуговує лише цю техоперацію, тому ?op= в адресі не потрібен.
+    const OP_ID = 3;
+
+    import { apiGet, apiPost } from "/shared/api.js";
+    import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js";
+    import { bindEnter, focusAndSelect } from "/shared/scanner.js";
+
+    const params = new URLSearchParams(location.search);
+    const ws = params.get("ws");
+
+    const barcodeInput = document.getElementById("barcode");
+    const enterBtn = document.getElementById("enter-btn");
+    const submitBtn = document.getElementById("submit-btn");
+    const fieldsBox = document.getElementById("fields");
+
+    let info = null; // відповідь GET /api/tech-operations/{OP_ID}
+    let fieldInputs = [];
+
+    setInterval(() => {
+      document.getElementById("clock").textContent = new Date().toLocaleTimeString("uk-UA");
+    }, 1000);
+
+    function isNumeric(c) {
+      return c.unit != null && c.unit !== "";
+    }
+
+    function renderBatch() {
+      const box = document.getElementById("batch-info");
+      const b = info && info.batch;
+      if (!b) {
+        box.textContent = "Партію не відкрито";
+      } else {
+        box.textContent = `Партія №${b.id} — ${b.name}: готово ${b.done} / в процесі ${b.started} / план ${b.planned_qty}`;
+      }
+    }
+
+    // Поля будуються за характеристиками техоперації з БД: тут характеристика 3
+    // «Опір заземлення» з одиницею «Ом» — числове поле. Межі норми не показуються.
+    function buildFields() {
+      fieldsBox.textContent = "";
+      fieldInputs = info.characteristics.map((c) => {
+        const wrap = document.createElement("label");
+        const span = document.createElement("span");
+        span.textContent = isNumeric(c) ? `${c.name} (${c.unit})` : c.name;
+        const input = document.createElement("input");
+        input.autocomplete = "off";
+        input.dataset.characteristic = String(c.id);
+        input.dataset.name = c.name;
+        if (isNumeric(c)) {
+          input.inputMode = "decimal";
+          input.dataset.numeric = "1";
+          input.placeholder = c.unit ? `значення, ${c.unit}` : "";
+        } else {
+          input.dataset.text = "1";
+        }
+        wrap.append(span, input);
+        fieldsBox.appendChild(wrap);
+        return { c, input };
+      });
+    }
+
+    function focusValueField() {
+      const first = fieldInputs[0];
+      if (first) focusAndSelect(first.input);
+      else focusAndSelect(barcodeInput);
+    }
+
+    async function lookupBarcode() {
+      const barcode = barcodeInput.value.trim();
+      if (!barcode) {
+        showMessage("Відскануйте штрихкод світильника", "err");
+        focusAndSelect(barcodeInput);
+        return;
+      }
+      setBusy(enterBtn, true);
+      try {
+        await apiGet(`/api/units/${encodeURIComponent(barcode)}`);
+        hideMessage();
+        focusValueField();
+      } catch (e) {
+        if (e.status === 404) {
+          if (info.is_first_for_open_batch) {
+            showMessage("Новий світильник буде створено", "ok");
+            focusValueField();
+          } else {
+            showMessage("Штрихкод не знайдено", "err");
+            playSound("err");
+            focusAndSelect(barcodeInput);
+          }
+        } else {
+          showMessage(e.message, "err");
+        }
+      } finally {
+        setBusy(enterBtn, false);
+      }
+    }
+
+    function collectValues() {
+      const values = [];
+      for (const f of fieldInputs) {
+        const raw = f.input.value.trim();
+        if (raw === "") continue;
+        if (isNumeric(f.c)) {
+          const v = parseFloat(commaToDot(raw));
+          if (!Number.isFinite(v) || v < 0) {
+            showMessage(`«${f.c.name}»: значення має бути числом ≥ 0`, "err");
+            focusAndSelect(f.input);
+            return null;
+          }
+          values.push({ id_characteristic: f.c.id, value_number: v });
+        } else {
+          values.push({ id_characteristic: f.c.id, value_text: raw });
+        }
+      }
+      if (values.length === 0) {
+        showMessage("Введіть значення", "err");
+        return null;
+      }
+      return values;
+    }
+
+    // Придатність приходить із сервера (unit_verdicts), у JS норми не рахуються.
+    function verdictFromCard(c) {
+      if (!c || !c.product) return "ok";
+      for (const op of c.product.tech_process) {
+        if (op.id_tech_operation !== OP_ID) continue;
+        for (const ch of op.characteristics) {
+          if (ch.is_ok === false) return "err";
+        }
+      }
+      return "ok";
+    }
+
+    async function submit() {
+      const barcode = barcodeInput.value.trim();
+      if (!barcode) {
+        showMessage("Відскануйте штрихкод світильника", "err");
+        focusAndSelect(barcodeInput);
+        return;
+      }
+      const values = collectValues();
+      if (values === null) return;
+
+      setBusy(submitBtn, true);
+      try {
+        const c = await apiPost("/api/results", { barcode, id_tech_operation: OP_ID, values });
+        const kind = verdictFromCard(c);
+        showMessage(kind === "ok" ? "Збережено" : "Поза нормою", kind);
+        playSound(kind);
+        resetAfterSubmit();
+        refreshBatch();
+      } catch (e) {
+        showMessage(e.message, "err");
+        playSound("err");
+      } finally {
+        setBusy(submitBtn, false);
+      }
+    }
+
+    function resetAfterSubmit() {
+      barcodeInput.value = "";
+      for (const f of fieldInputs) {
+        f.input.value = "";
+      }
+      focusAndSelect(barcodeInput);
+    }
+
+    async function refreshBatch() {
+      if (!info) return;
+      try {
+        const op = await apiGet(`/api/tech-operations/${OP_ID}`);
+        info.batch = op.batch;
+        renderBatch();
+      } catch {
+        /* тимчасова помилка мережі */
+      }
+    }
+
+    enterBtn.addEventListener("click", lookupBarcode);
+    submitBtn.addEventListener("click", submit);
+    bindEnter(barcodeInput, lookupBarcode);
+
+    // --- Ініціалізація ---
+
+    (async () => {
+      try {
+        info = await apiGet(`/api/tech-operations/${OP_ID}`);
+        document.getElementById("op-name").textContent = info.name;
+        document.getElementById("station-title").textContent = ws
+          ? `Робоче місце №${ws} — ${info.name}`
+          : info.name;
+        buildFields();
+        renderBatch();
+        focusAndSelect(barcodeInput);
+      } catch (e) {
+        document.body.textContent = e.status === 404 ? "Техоперацію не знайдено" : e.message;
+      }
+    })();
+
+    setInterval(refreshBatch, 7000);
+  </script>
+</body>
+</html>

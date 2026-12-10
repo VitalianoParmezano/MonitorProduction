@@ -73,8 +73,7 @@
 | `backend/app/**`, `backend/requirements.txt`, `backend/Dockerfile` | `docker compose up -d --build backend` |
 | `nginx/default.conf` | `docker compose restart nginx` |
 | `docker-compose.yml`, `.env` | `docker compose up -d` |
-| `db/init/*.sql` | лише на порожньому томі: `docker compose down -v && docker compose up -d --build` (**дані буде знищено**) |
-| схема на робочій БД | SQL-скрипт із `db/migrations/` застосувати вручну (`docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f ...`), стек не чіпати |
+| `db/init/*.sql` | лише на порожньому томі: `docker compose down -v && docker compose up -d --build` (**дані буде знищено**); окремих міграцій немає |
 | `certs/*`, `uploads/*` | нічого: це томи `ro`, достатньо оновити сторінку |
 | `mosquitto/config/mosquitto.conf` | `docker compose restart mosquitto` |
 | `zigbee2mqtt/configuration.example.yaml` | скопіювати в `zigbee2mqtt/data/configuration.yaml` (при зупиненому Z2M) і `docker compose restart zigbee2mqtt` |
@@ -132,7 +131,10 @@ frontend:
 | Шлях | Призначення | Автентифікація |
 |------|-------------|----------------|
 | `/` | вхід: номер робочого місця (позиція техоперації у техпроцесі відкритої партії) | — |
-| `/station/?op={id}&ws={number}` | екран техоперації | — |
+| `/station/prohramuvannia-draivera.html` | екран техоперації «Програмування драйвера» (id 1) | — |
+| `/station/opir-izoliatsii.html` | екран техоперації «Опір ізоляції» (id 2) | — |
+| `/station/opir-zazemlennia.html` | екран техоперації «Опір заземлення» (id 3) | — |
+| `/station/perevirka-robotozdatnosti.html` | екран техоперації «Перевірка роботоздатності» (id 4) | — |
 | `/service/` | вікно «Перевірка» (картка за штрихкодом) | — |
 | `/service-mode/` | вікно «Сервісний режим» (партії) | HTTP Basic (з `.env`) |
 | `/admin/` | адмінка (моделі та техпроцеси, партії, база даних) | HTTP Basic (з `.env`) |
@@ -154,8 +156,8 @@ frontend:
 - `db/init/*.sql` і `*.sh` виконується **лише на порожньому томі** (перший запуск):
   `01_schema.sql` (таблиці й представлення), `02_reference.sql` (техоперації й тех характеристики),
   `03_roles.sh` (роль `readonly_user`), `99_demo.sql` (демо-дані — прибрати до продакшну).
-- Зміни схеми на вже працюючій БД — окремими скриптами в `db/migrations/`
-  (`001_....sql`, …), застосовуються вручну.
+- Окремих міграцій немає: щоб застосувати зміну схеми, перестворити том
+  (`docker compose down -v && docker compose up -d --build`; дані буде знищено).
 
 ## Бекапи
 

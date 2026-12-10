@@ -33,6 +33,15 @@
     import { showMessage } from "/shared/ui.js";
     import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
+    // Кожна техоперація має власну HTML-сторінку в /station/ (ІД прописаний усередині
+    // сторінки). Нова техоперація = нова сторінка + рядок у цій таблиці.
+    const OPERATION_PAGES = {
+      1: "/station/prohramuvannia-draivera.html",
+      2: "/station/opir-izoliatsii.html",
+      3: "/station/opir-zazemlennia.html",
+      4: "/station/perevirka-robotozdatnosti.html",
+    };
+
     const input = document.getElementById("ws");
     const openBtn = document.getElementById("open-btn");
     const batchHint = document.getElementById("batch-hint");
@@ -63,7 +72,13 @@
       openBtn.disabled = true;
       try {
         const ws = await apiGet(`/api/workstations/${n}`);
-        location.href = `/station/?op=${ws.id_tech_operation}&ws=${n}`;
+        const page = OPERATION_PAGES[ws.id_tech_operation];
+        if (!page) {
+          showMessage(`Для техоперації «${ws.name}» ще немає сторінки`, "err");
+          openBtn.disabled = false;
+          return;
+        }
+        location.href = `${page}?ws=${n}`;
       } catch (e) {
         showMessage(e.message, "err");
         // Доступність кнопки визначає стан партії, а не факт помилки.
