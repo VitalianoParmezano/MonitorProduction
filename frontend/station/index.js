@@ -1,7 +1,7 @@
 // Екран техоперації: поля за характеристиками, скан штрихкоду, запис результату.
 import { apiGet, apiPost, apiPostForm } from "/shared/api.js";
 import { isNumeric, isPhoto, makeValueField } from "./fields.js";
-import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js";
+import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js?v=order-terms";
 import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
 const params = new URLSearchParams(location.search);
@@ -12,7 +12,6 @@ if (!opId) {
 }
 
 const barcodeInput = document.getElementById("barcode");
-const enterBtn = document.getElementById("enter-btn");
 const submitBtn = document.getElementById("submit-btn");
 const fieldsBox = document.getElementById("fields");
 
@@ -20,6 +19,7 @@ let info = null;
 let card = null;
 let fieldInputs = [];
 let photoState = null;
+let lookupInProgress = false;
 
 setInterval(() => {
   document.getElementById("clock").textContent = new Date().toLocaleTimeString("uk-UA");
@@ -29,9 +29,9 @@ function renderBatch() {
   const box = document.getElementById("batch-info");
   const b = info && info.batch;
   if (!b) {
-    box.textContent = "Партію не відкрито";
+    box.textContent = "Замовлення не відкрито";
   } else {
-    box.textContent = `Партія №${b.id} — ${b.name}: готово ${b.done} / в процесі ${b.started} / план ${b.planned_qty}`;
+    box.textContent = `${b.name} (ID ${b.id}): готово ${b.done} / розпочато ${b.started} / план ${b.planned_qty}`;
   }
 }
 
@@ -54,13 +54,14 @@ function buildFields() {
 }
 
 async function lookupBarcode() {
+  if (!info || lookupInProgress) return;
   const barcode = barcodeInput.value.trim();
   if (!barcode) {
     showMessage("Відскануйте штрихкод світильника", "err");
     focusAndSelect(barcodeInput);
     return;
   }
-  setBusy(enterBtn, true);
+  lookupInProgress = true;
   try {
     card = await apiGet(`/api/units/${encodeURIComponent(barcode)}`);
     hideMessage();
@@ -81,7 +82,7 @@ async function lookupBarcode() {
       showMessage(e.message, "err");
     }
   } finally {
-    setBusy(enterBtn, false);
+    lookupInProgress = false;
   }
 }
 
@@ -332,7 +333,6 @@ function submitPhoto(barcode) {
   }, "image/jpeg", 0.9);
 }
 
-enterBtn.addEventListener("click", lookupBarcode);
 submitBtn.addEventListener("click", submit);
 bindEnter(barcodeInput, lookupBarcode);
 
@@ -343,10 +343,11 @@ bindEnter(barcodeInput, lookupBarcode);
     info = await apiGet(`/api/tech-operations/${opId}`);
     document.getElementById("op-name").textContent = info.name;
     document.getElementById("station-title").textContent = params.get("ws")
-      ? `Робоче місце №${params.get("ws")} — ${info.name}`
+      ? `Робоча станція №${params.get("ws")} — ${info.name}`
       : info.name;
     buildFields();
     renderBatch();
+    submitBtn.disabled = false;
     focusAndSelect(barcodeInput);
   } catch (e) {
     document.body.textContent = e.status === 404 ? "Техоперацію не знайдено" : e.message;

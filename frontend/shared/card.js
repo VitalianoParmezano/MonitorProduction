@@ -1,5 +1,5 @@
 // Рендер картки світильника (формат розділу 7 README). Спільний для «Перевірки» й адмінки.
-import { el } from "./ui.js";
+import { el } from "./ui.js?v=order-terms";
 
 const DRIVER_CHARACTERISTIC = 1;
 
@@ -58,7 +58,7 @@ export function renderCard(card, container, opts = {}) {
     el("p", {}, [`ID: ${card.id} · Штрихкод: ${card.barcode}`]),
     el("p", {}, [
       `Драйвер: ${driver || "—"}`,
-      ` · Партія №${card.batch.id} — ${card.batch.name} (${card.batch.status === "open" ? "відкрита" : "закрита"})`,
+      ` · ${card.batch.name} (ID ${card.batch.id}) (${card.batch.status === "open" ? "відкрито" : "закрито"})`,
     ]),
     el("p", {}, [`Модель: ${card.product.name} · Створено: ${card.created_at ? new Date(card.created_at).toLocaleString("uk-UA") : "—"}`]),
   ]);

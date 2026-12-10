@@ -1,0 +1,27 @@
+<section class="card">
+  <h2>Поточне замовлення</h2>
+  <div class="order-progress">
+    <span id="current-banner">Завантаження…</span>
+    <span id="current-percent" class="order-progress-percent" hidden></span>
+  </div>
+  <button id="close-batch-btn" class="danger" hidden>Закрити замовлення</button>
+</section>
+
+<section class="card">
+  <button id="new-batch-btn" class="primary" style="margin-bottom:12px">Відкрити замовлення</button>
+  <div id="new-batch-form" class="card" style="margin-top:12px" hidden>
+    <h3>Нове замовлення</h3>
+    <label>Назва <input id="nb-name"></label>
+    <label>Модель <select id="nb-model"></select></label>
+    <label>План <input id="nb-plan" type="number" min="0"></label>
+    <label>Примітка <input id="nb-notes"></label>
+    <div class="row">
+      <button id="nb-create" class="primary">Створити</button>
+      <button id="nb-cancel">Скасувати</button>
+    </div>
+  </div>
+  <table class="orders-table" role="table">
+    <thead><tr><th>ID</th><th>Назва</th><th>Модель</th><th>План</th><th>Хід</th><th>Збій</th><th>Факт</th><th>Примітка</th><th class="order-status">Стан</th><th></th></tr></thead>
+    <tbody id="batches-body" role="rowgroup"></tbody>
+  </table>
+</section>

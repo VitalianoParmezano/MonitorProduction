@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Monitor Production</title>
-  <link rel="stylesheet" href="/shared/style.css">
+  <link rel="stylesheet" href="/shared/style.css?v=station-number">
 </head>
 <body>
   <main class="entry">
     <h1>Monitor Production</h1>
 
     <div class="card">
-      <label for="ws">Робоче місце
-        <input id="ws" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="номер робочого місця">
+      <label for="ws">Робоча станція
+        <input id="ws" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" placeholder="номер робочої станції">
       </label>
       <div class="row">
         <button id="open-btn" class="primary">Відкрити</button>
@@ -21,8 +21,8 @@
     </div>
 
     <div class="card nav-card">
+      <a class="button" href="/service-mode/">Замовлення</a>
       <a class="button" href="/service/">Перевірка</a>
-      <a class="button" href="/service-mode/">Сервісний режим</a>
       <a class="button" href="/admin/">Адміністрування</a>
       <a class="button" href="/clock/">Годинник</a>
     </div>
@@ -30,7 +30,7 @@
 
   <script type="module">
     import { apiGet } from "/shared/api.js";
-    import { showMessage } from "/shared/ui.js";
+    import { showMessage } from "/shared/ui.js?v=order-terms";
     import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
     const input = document.getElementById("ws");
@@ -45,8 +45,8 @@
         input.disabled = !hasBatch;
         openBtn.disabled = !hasBatch;
         batchHint.textContent = hasBatch
-          ? `Партія №${b.id} — ${b.name} · модель ${b.product.name}`
-          : "Партію не відкрито — робоче місце вибрати не можна";
+          ? `${b.name} (ID ${b.id}) · модель ${b.product.name}`
+          : "Замовлення не відкрито — робочу станцію вибрати не можна";
         if (hasBatch && wasDisabled) focusAndSelect(input);
       } catch {
         batchHint.textContent = "";
@@ -56,7 +56,7 @@
     async function open() {
       const n = parseInt(input.value, 10);
       if (!Number.isInteger(n) || n <= 0) {
-        showMessage("Введіть номер робочого місця", "err");
+        showMessage("Введіть номер робочої станції", "err");
         focusAndSelect(input);
         return;
       }
@@ -65,8 +65,8 @@
         const ws = await apiGet(`/api/workstations/${n}`);
         location.href = `/station/?op=${ws.id_tech_operation}&ws=${n}`;
       } catch (e) {
-        showMessage(e.message, "err");
-        // Доступність кнопки визначає стан партії, а не факт помилки.
+        showMessage(e.status === 404 ? "Робочу станцію не знайдено" : e.message, "err");
+        // Доступність кнопки визначає стан замовлення, а не факт помилки.
         await loadBatchHint();
       }
     }
@@ -75,7 +75,7 @@
     bindEnter(input, open);
     focusAndSelect(input);
     loadBatchHint();
-    // Партію можуть відкрити в іншому вікні — доступність оновлюємо без перезавантаження.
+    // Замовлення можуть відкрити в іншому вікні — доступність оновлюємо без перезавантаження.
     setInterval(loadBatchHint, 10000);
   </script>
 </body>

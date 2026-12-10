@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Техоперація</title>
-  <link rel="stylesheet" href="/shared/style.css">
+  <link rel="stylesheet" href="/shared/style.css?v=home-icon">
 </head>
-<body>
+<body class="station-page">
   <header class="topbar">
+    <a class="home-link" href="/" aria-label="На головну" title="На головну"></a>
     <div id="clock"></div>
     <div id="station-title"></div>
-    <div id="batch-info">Партію не відкрито</div>
+    <div id="batch-info">Завантаження замовлення…</div>
   </header>
 
   <main>
@@ -21,17 +22,16 @@
         <label>Штрихкод світильника
           <input id="barcode" data-scan autocomplete="off">
         </label>
-        <button id="enter-btn" class="primary" style="flex:0 0 auto">Ввести</button>
       </div>
 
       <div id="fields" style="margin-top:14px"></div>
 
       <div class="row" style="margin-top:14px">
-        <button id="submit-btn" class="primary">Зберегти</button>
+        <button id="submit-btn" class="primary" disabled>Зберегти</button>
       </div>
     </section>
   </main>
 
-  <script type="module" src="/station/index.js"></script>
+  <script type="module" src="/station/index.js?v=started-label"></script>
 </body>
 </html>
