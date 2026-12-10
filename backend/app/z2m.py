@@ -6,12 +6,18 @@
 (метадані пристроїв: `model`, `model_id`, `manufacturer`), зберігає останній
 payload у пам'яті й віддає його трьома шляхами:
 
-  * read_electrical_params() — свіжі напруга/струм смартметра як
-    {id_characteristic: значення}; викликається під час запису фото,
-  * electrical_snapshot() — те саме для екрана техоперації
-    (GET /api/z2m/electrical): значення в одиницях характеристик плюс
-    службова інформація про пристрій і вік даних,
+  * read_sensor_params(group) — свіжі показники групи як
+    {id_characteristic: значення}; read_electrical_params() — те саме для
+    групи «meter» (викликається під час запису фото),
+  * sensor_snapshot(group) — те саме для екрана техоперації
+    (GET /api/z2m/sensors/{group}; для метра додатково GET /api/z2m/electrical):
+    значення в одиницях характеристик плюс службова інформація про пристрій
+    і вік даних,
   * snapshot() — знімок усіх пристроїв для GET /api/z2m/live.
+
+Пристрої описані групами в SENSOR_GROUPS: одна група — один тип показників
+(смартметр, вимірювач опору заземлення, ...). Щоб додати новий пристрій,
+достатньо рядка в SENSOR_GROUPS і змінної з моделлю в config (розділ 11 README).
 
 Застарілі дані (старші за Z2M_STALE_SECONDS) або офлайн-пристрій повертають
 None з read_electrical_params(), щоб не записувати старі значення замість
@@ -21,13 +27,14 @@ None з read_electrical_params(), щоб не записувати старі з
 будь-якого повідомлення: availability після реконнекту не робить старі
 показники свіжими.
 
-Смартметр вибирається за моделлю (`Z2M_METER_MODEL` — підрядок без регістру в
-`model`/`model_id`); якщо змінна порожня — перший пристрій, що віддає напругу
-й струм. Модель береться з `basic` cluster через `zigbee2mqtt/bridge/devices`
-(у самому стані її немає), а також із поля `model` у стані — власний конвертер
-може публікувати її сам, і це ж дозволяє перевірити вибір емуляцією через
-mosquitto_pub. Friendly name для вибору не використовується: це лише назва
-пристрою в логах і відповідях API.
+Пристрій для кожної групи вибирається **лише за моделлю**: змінна з назвою
+моделі задана в описі групи (`model_env` — `Z2M_METER_MODEL`, `Z2M_GROUND_MODEL`,
+...), а порівнюється підрядок без регістру з `model`/`model_id`. Якщо змінна
+порожня — перший пристрій, що віддає потрібні поля групи. Модель береться з
+`basic` cluster через `zigbee2mqtt/bridge/devices` (у самому стані її немає),
+а також із поля `model` у стані — власний конвертер може публікувати її сам, і
+це ж дозволяє перевірити вибір емуляцією через mosquitto_pub. Friendly name для
+вибору не використовується: це лише назва пристрою в логах і відповідях API.
 """
 
 import asyncio
@@ -50,12 +57,36 @@ if not logger.handlers:
 logger.setLevel(logging.DEBUG)
 logger.propagate = False
 
-# Поля смартметра -> (id характеристики техоперації 4, множник у одиницю характеристики).
-# Конвертер smart_meter.js публікує напругу в мВ і струм у мА, тому 0.001 -> В/А.
-# Якщо пристрій надсилає вже вольти/ампери, заміни множник на 1.0.
-METER_FIELDS = {
-    "voltage": (5, 0.001),
-    "current": (6, 0.001),
+# Групи показників: що саме брати з пристрою і в яку характеристику техоперації
+# це перетворюється (id характеристик фіксовані, див. db/init/02_reference.sql).
+#   title     — людська назва для логів і попереджень,
+#   model_env — назва змінної config, де задано модель пристрою цієї групи
+#               (порожньо = перший пристрій, у якого є потрібні поля),
+#   fields    — {поле Z2M: (id характеристики, множник в одиницю характеристики)}.
+#               Кілька полів можуть вести до однієї характеристики (синоніми
+#               різних конвертерів): береться перше знайдене в повідомленні,
+#               тому порядок тут і є пріоритетом.
+# Конвертер смартметра публікує напругу в мВ і струм у мА, тому 0.001 -> В/А.
+# Вимірювач опору заземлення віддає вже Оми (1.0); якщо ваш пристрій віддає
+# мОм — поставте 0.001, якщо кОм — 1000.
+SENSOR_GROUPS = {
+    "meter": {
+        "title": "смартметр (напруга/струм)",
+        "model_env": "Z2M_METER_MODEL",
+        "fields": {
+            "voltage": (5, 0.001),
+            "current": (6, 0.001),
+        },
+    },
+    "ground": {
+        "title": "вимірювач опору заземлення",
+        "model_env": "Z2M_GROUND_MODEL",
+        "fields": {
+            "ground_resistance": (3, 1.0),
+            "earth_resistance": (3, 1.0),
+            "resistance": (3, 1.0),
+        },
+    },
 }
 
 _cache: dict[str, dict] = {}
@@ -107,7 +138,7 @@ def _expose_properties(exposes) -> set[str]:
 def _store_bridge(kind: str, text: str) -> None:
     """Службові топіки мосту: перелік пристроїв із basic cluster (model_id).
 
-    Потрібен, щоб вибрати смартметр серед кількох пристроїв за моделлю.
+    Потрібен, щоб вибрати пристрій серед кількох за моделлю (не за friendly name).
     Payload `bridge/devices` — масив об'єктів, по одному на пристрій.
     """
     if kind != "devices":
@@ -212,6 +243,9 @@ def snapshot() -> dict:
             values_at = entry.get("values_at")
             devices.append({
                 "friendly_name": name,
+                # Для яких груп пристрій підходить (meter, ground, ...): одразу видно,
+                # кого бекенд уважає метром, а кого — вимірювачем опору.
+                "groups": _device_groups(name, entry),
                 "model": _device_model(meta, entry.get("values", {})),
                 "model_id": meta.get("model_id"),
                 "manufacturer": meta.get("manufacturer"),
@@ -233,17 +267,20 @@ def _warn_once(key: str, message: str, *args) -> None:
     logger.warning(message, *args)
 
 
-def _looks_like_meter(name: str, entry: dict) -> bool:
-    """Ознаки смартметра: у стані є напруга/струм або пристрій їх уміє.
+def _looks_like_sensor(name: str, entry: dict, fields: dict) -> bool:
+    """Ознаки пристрою групи: у стані є хоч одне потрібне поле або пристрій його вміє.
 
-    Самі поля voltage/current ще не роблять пристрій метром: їх віддають і
-    розетки, і реле. За наявності метаданих (bridge/devices) додатково
-    перевіряються exposes визначення Z2M.
+    Другорядний критерій: головний — модель з config, а ця перевірка працює лише
+    для авто-вибору. Потрібне хоч одне поле (а не всі), бо поля можуть бути
+    синонімами одного показника. Самі поля voltage/current ще не роблять пристрій
+    метром: їх віддають і розетки, і реле, тому за наявності метаданих
+    (bridge/devices) додатково перевіряються exposes визначення Z2M.
     """
-    if any(field in entry.get("values", {}) for field in METER_FIELDS):
+    values = entry.get("values", {})
+    if any(field in values for field in fields):
         return True
     properties = _devices.get(name, {}).get("properties") or set()
-    return all(field in properties for field in METER_FIELDS)
+    return any(field in properties for field in fields)
 
 
 def _device_model(meta: dict, values: dict) -> str | None:
@@ -270,7 +307,7 @@ def _has_model_info() -> bool:
 
 
 def _matches_model(name: str, entry: dict, model: str) -> bool:
-    """Чи належить пристрій до моделі Z2M_METER_MODEL (підрядок без регістру).
+    """Чи належить пристрій до моделі з конфігу (підрядок без регістру).
 
     Джерела: `model`/`model_id` із basic cluster (`zigbee2mqtt/bridge/devices`) і
     однойменні поля в самому стані — власний пристрій може публікувати модель
@@ -296,19 +333,39 @@ def _meta(name: str) -> dict:
         return dict(_devices.get(name, {}))
 
 
-def _pick_meter() -> tuple[str, dict] | None:
-    """Обрати смартметр за моделлю (Z2M_METER_MODEL); без неї — перший із напругою й струмом."""
+def _device_groups(name: str, entry: dict) -> list[str]:
+    """Для яких груп підходить пристрій (для GET /api/z2m/live).
+
+    Показує, кого саме бекенд уважатиме метром/вимірювачем опору: за моделлю,
+    якщо вона задана в config, інакше — за наявністю потрібних полів.
+    """
+    result = []
+    for group, spec in SENSOR_GROUPS.items():
+        model = (getattr(config, spec["model_env"], "") or "").strip().lower()
+        if model:
+            if _matches_model(name, entry, model):
+                result.append(group)
+        elif _looks_like_sensor(name, entry, spec["fields"]):
+            result.append(group)
+    return result
+
+
+def _pick_device(group: str = "meter") -> tuple[str, dict] | None:
+    """Обрати пристрій групи за моделлю; без неї — перший із потрібними полями."""
+    spec = SENSOR_GROUPS[group]
+    fields = spec["fields"]
     with _lock:
-        model = config.Z2M_METER_MODEL.strip().lower()
+        configured = (getattr(config, spec["model_env"], "") or "").strip()
+        model = configured.lower()
         filtered = bool(model)
         if filtered and not _has_model_info():
             # Модель ще нізвідки взяти (bridge/devices не прийшов, у стані теж немає):
             # показники не блокуємо — працює авто-пошук, про налаштування кажемо раз.
             _warn_once(
-                "no-model-info",
+                f"{group}:no-model-info",
                 "Z2M: даних про модель ще немає (bridge/devices або поле model у стані); "
-                "Z2M_METER_MODEL=%r поки не застосовується",
-                config.Z2M_METER_MODEL.strip(),
+                "%s=%r поки не застосовується",
+                spec["model_env"], configured,
             )
             filtered = False
 
@@ -317,37 +374,42 @@ def _pick_meter() -> tuple[str, dict] | None:
             if filtered:
                 if not _matches_model(name, _cache[name], model):
                     continue
-            elif not _looks_like_meter(name, _cache[name]):
+            elif not _looks_like_sensor(name, _cache[name], fields):
                 continue
             candidates.append(name)
 
         if not candidates:
             if filtered:
                 _warn_once(
-                    f"no-meter-model:{model}",
-                    "Z2M: жоден пристрій не має моделі %r; що бачить бекенд — GET /api/z2m/live",
-                    config.Z2M_METER_MODEL.strip(),
+                    f"{group}:no-model:{model}",
+                    "Z2M: для «%s» жоден пристрій не має моделі %r; "
+                    "що бачить бекенд — GET /api/z2m/live",
+                    spec["title"], configured,
                 )
             return None
         if filtered:
             # Однакова модель у кількох пристроях: спершу ті, що реально віддають
-            # напругу й струм, далі — за алфавітом.
-            candidates.sort(key=lambda name: not _looks_like_meter(name, _cache[name]))
+            # потрібні поля, далі — за алфавітом.
+            candidates.sort(key=lambda name: not _looks_like_sensor(name, _cache[name], fields))
         if len(candidates) > 1:
             _warn_once(
-                "multi:" + ",".join(candidates),
-                "Z2M: під вибір підходять кілька пристроїв (%s); беру %s",
-                ", ".join(candidates), candidates[0],
+                f"{group}:multi:" + ",".join(candidates),
+                "Z2M: для «%s» підходять кілька пристроїв (%s); беру %s",
+                spec["title"], ", ".join(candidates), candidates[0],
             )
         return candidates[0], _cache[candidates[0]]
 
 
-def _scaled_values(values: dict) -> dict[int, float]:
-    """Поля смартметра в одиницях характеристик: {"voltage": 230500} -> {5: 230.5}."""
+def _scaled_values(values: dict, fields: dict) -> dict[int, float]:
+    """Поля пристрою в одиницях характеристик: {"voltage": 230500} -> {5: 230.5}.
+
+    Якщо кілька полів-синонімів ведуть до однієї характеристики, береться
+    перше знайдене в повідомленні (порядок у fields).
+    """
     result: dict[int, float] = {}
-    for field, (cid, scale) in METER_FIELDS.items():
+    for field, (cid, scale) in fields.items():
         raw = values.get(field)
-        if raw is None:
+        if raw is None or cid in result:
             continue
         try:
             result[cid] = float(raw) * scale
@@ -358,55 +420,62 @@ def _scaled_values(values: dict) -> dict[int, float]:
     return result
 
 
-def read_electrical_params() -> dict[int, float] | None:
-    """Свіжі напруга/струм смартметра як {id_characteristic: значення}.
+def read_sensor_params(group: str = "meter") -> dict[int, float] | None:
+    """Свіжі показники групи як {id_characteristic: значення}.
 
-    Повертає None, якщо смартметр не бачили, він офлайн або дані застарілі,
-    щоб не записати старі значення замість свіжих.
+    Повертає None, якщо пристрій групи не знайдено, він офлайн або дані
+    застарілі, щоб не записати старі значення замість свіжих.
     """
-    picked = _pick_meter()
+    spec = SENSOR_GROUPS[group]
+    picked = _pick_device(group)
     if picked is None:
-        logger.debug("Z2M: read_electrical_params -> None (смартметр не знайдено)")
+        logger.debug("Z2M: %s -> None (пристрій не знайдено)", group)
         return None
     name, entry = picked
 
     age = _values_age(entry)
     if age is None:
-        logger.debug("Z2M: read_electrical_params -> None (%s: ще не було стану зі значеннями)", name)
+        logger.debug("Z2M: %s -> None (%s: ще не було стану зі значеннями)", group, name)
         return None
 
     if entry.get("online") is False:
-        logger.debug("Z2M: read_electrical_params -> None (%s офлайн, age=%.1fс)", name, age)
+        logger.debug("Z2M: %s -> None (%s офлайн, age=%.1fс)", group, name, age)
         return None
     if age > config.Z2M_STALE_SECONDS:
-        logger.debug("Z2M: read_electrical_params -> None (%s: дані застаріли, age=%.1fс)", name, age)
+        logger.debug("Z2M: %s -> None (%s: дані застаріли, age=%.1fс)", group, name, age)
         return None
 
-    result = _scaled_values(entry.get("values", {}))
+    result = _scaled_values(entry.get("values", {}), spec["fields"])
     if not result:
         logger.debug(
-            "Z2M: read_electrical_params -> None (немає полів %s у %s)",
-            list(METER_FIELDS), entry.get("values", {}),
+            "Z2M: %s -> None (немає полів %s у %s)",
+            group, list(spec["fields"]), entry.get("values", {}),
         )
         return None
-    logger.debug("Z2M: read_electrical_params -> %s", result)
+    logger.debug("Z2M: %s(%s) -> %s", group, name, result)
     return result
 
 
-def electrical_snapshot() -> dict:
-    """Показники смартметра для екрана техоперації (GET /api/z2m/electrical).
+def read_electrical_params() -> dict[int, float] | None:
+    """Свіжі напруга/струм смартметра (група «meter»); викликається під час запису фото."""
+    return read_sensor_params("meter")
 
-    На відміну від read_electrical_params() застарілі та офлайн-дані не
-    приховуються: екран має показати оператору, що метр не оновлюється.
+
+def sensor_snapshot(group: str = "meter") -> dict:
+    """Показники групи для екрана техоперації (GET /api/z2m/sensors/{group}).
+
+    На відміну від read_sensor_params() застарілі та офлайн-дані не
+    приховуються: екран має показати оператору, що пристрій не оновлюється.
     Прапорець ``available`` повторює правило запису в БД — True лише тоді,
     коли значення свіжі й пристрій не офлайн. ``received_at`` тут — час
     останнього стану зі значеннями (availability його не оновлює).
     ``model``/``manufacturer`` — з basic cluster (bridge/devices) або з поля
     ``model`` стану, щоб на екрані було видно, з якого саме пристрою числа.
     """
-    picked = _pick_meter()
+    picked = _pick_device(group)
     if picked is None:
         return {
+            "group": group,
             "available": False,
             "device": None,
             "model": None,
@@ -425,8 +494,9 @@ def electrical_snapshot() -> dict:
     age = _values_age(entry)
     online = entry.get("online")
     stale = age is None or age > config.Z2M_STALE_SECONDS
-    values = _scaled_values(entry.get("values", {}))
+    values = _scaled_values(entry.get("values", {}), SENSOR_GROUPS[group]["fields"])
     return {
+        "group": group,
         "available": bool(values) and online is not False and not stale,
         "device": name,
         "model": _device_model(meta, entry.get("values", {})),
@@ -438,6 +508,11 @@ def electrical_snapshot() -> dict:
         "stale_after_seconds": config.Z2M_STALE_SECONDS,
         "values": {str(cid): value for cid, value in sorted(values.items())},
     }
+
+
+def electrical_snapshot() -> dict:
+    """Показники смартметра для екрана операції «Перевірка роботоздатності»."""
+    return sensor_snapshot("meter")
 
 
 async def run_forever() -> None:

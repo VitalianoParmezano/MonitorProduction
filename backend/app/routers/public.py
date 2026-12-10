@@ -347,6 +347,23 @@ def z2m_electrical():
     return z2m.electrical_snapshot()
 
 
+@router.get("/api/z2m/sensors/{group}")
+def z2m_sensors(group: str):
+    """Показники групи пристроїв (meter, ground, ...) для екрана техоперації.
+
+    Групи описані в `z2m.SENSOR_GROUPS`: кожна знає свою змінну з моделлю
+    (`Z2M_METER_MODEL`, `Z2M_GROUND_MODEL`, ...) і те, як поля пристрою
+    перетворюються на id характеристик. Ключі `values` — id характеристик,
+    тому сторінка не знає ні назв полів Z2M, ні множників.
+    """
+    if group not in z2m.SENSOR_GROUPS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Невідома група показників «{group}»; доступні: {', '.join(z2m.SENSOR_GROUPS)}",
+        )
+    return z2m.sensor_snapshot(group)
+
+
 # --- Результати ---
 
 @router.post("/api/results")

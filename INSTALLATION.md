@@ -107,7 +107,7 @@ docker compose up -d zigbee2mqtt
 застаріли», «офлайн»). Перевірка по черзі:
 
 ```bash
-# 1. що бекенд бачить у MQTT (сирі значення пристроїв)
+# 1. що бекенд бачить у MQTT (сирі значення пристроїв, у кожного — свої groups)
 curl -k https://localhost/api/z2m/live
 
 # 2. емуляція метра, якщо реального ще немає (напруга в мВ, струм у мА).
@@ -127,8 +127,8 @@ curl -k https://localhost/api/z2m/electrical
 - Числа є, а на екрані прочерки — відкрито іншу техоперацію (значення
   мапляться лише на характеристики 5 і 6) або дані старші за
   `Z2M_STALE_SECONDS` (тоді під числами написано «дані застаріли»).
-- У `values` числа в мВ/мА замість В/А — змініть множник у `METER_FIELDS`
-  (`backend/app/z2m.py`) і `docker compose up -d --build backend`.
+- У `values` числа в мВ/мА замість В/А — змініть множник у `SENSOR_GROUPS`
+  (`backend/app/z2m.py`, група `meter`) і `docker compose up -d --build backend`.
 - Пристрій не той (у мережі кілька Zigbee-пристроїв): вибір іде **лише за
   моделлю** — `Z2M_METER_MODEL` (підрядок без регістру в `model`/`model_id`
   із basic cluster або в полі `model` самого стану). Порожнє значення =
@@ -149,6 +149,43 @@ curl -k https://localhost/api/z2m/electrical
   авто-вибір). Порог застарілості змінюється `Z2M_STALE_SECONDS`
   (типово 60); після правки `.env` — `docker compose up -d backend`, змінні
   вже прокинуті в контейнер у `docker-compose.yml`.
+
+## Якщо на екрані «Опір заземлення» немає живих показників
+
+Екран опитує `GET /api/z2m/sensors/ground` кожні 2 секунди; поля лишаються
+ручними, а кнопка «Підставити» активна лише тоді, коли є свіжі дані
+(`available: true`).
+
+```bash
+# 1. що бекенд бачить у MQTT
+curl -k https://localhost/api/z2m/live
+
+# 2. емуляція вимірювача опору (значення вже в Омах)
+docker compose exec mosquitto mosquitto_pub -t "zigbee2mqtt/Ground" -m '{"model":"GRD01","resistance":4.2}'
+
+# 3. відповідь для екрана: ключ — id характеристики 3
+curl -k https://localhost/api/z2m/sensors/ground
+```
+
+Очікувано: `{"group":"ground","available":true,"device":"Ground","model":"GRD01",...,"values":{"3":4.2}}`.
+
+- `values: {}` — у повідомленні немає жодного з полів групи
+  (`ground_resistance`, `earth_resistance`, `resistance`). Назву поля беріть із
+  сирих `values` у `/api/z2m/live` і додайте її в `SENSOR_GROUPS` (група
+  `ground`).
+- Значення в мОм або кОм — поправте множник у `SENSOR_GROUPS` (`0.001` або
+  `1000`) і `docker compose up -d --build backend`.
+- Пристрій не вибирається — задайте модель: `Z2M_GROUND_MODEL` у `.env`
+  (підрядок без регістру, friendly name не використовується). Після правки
+  `.env`: `docker compose up -d backend`.
+- `404` у відповіді — групи з такою назвою немає; доступні видно в тексті
+  помилки (`detail`).
+- `online: false` / «офлайн» на екрані — Z2M не бачить пристрій; `stale: true` —
+  останній стан зі значеннями старіший за `Z2M_STALE_SECONDS`.
+
+Порядок додавання будь-якого іншого Zigbee-пристрою (нова група, нова
+характеристика, нова панель на екрані) — README, розділ 11, «Як додати новий
+Zigbee-пристрій».
 
 ## Якщо не відкривається панель Zigbee2MQTT (`:8080`)
 
@@ -183,7 +220,7 @@ frontend:
 | `/` | вхід: номер робочого місця (позиція техоперації у техпроцесі відкритої партії) | — |
 | `/station/prohramuvannia-draivera.html` | екран техоперації «Програмування драйвера» (id 1) | — |
 | `/station/opir-izoliatsii.html` | екран техоперації «Опір ізоляції» (id 2) | — |
-| `/station/opir-zazemlennia.html` | екран техоперації «Опір заземлення» (id 3) | — |
+| `/station/opir-zazemlennia.html` | екран техоперації «Опір заземлення» (id 3) + живі показники вимірювача опору Z2M | — |
 | `/station/perevirka-robotozdatnosti.html` | екран техоперації «Перевірка роботоздатності» (id 4) | — |
 | `/service/` | вікно «Перевірка» (картка за штрихкодом) | — |
 | `/service-mode/` | вікно «Сервісний режим» (партії) | HTTP Basic (з `.env`) |
@@ -194,7 +231,7 @@ frontend:
 
 ## Конфігурація
 
-- **`.env`** — див. вище.
+- **`.env`** — див. вище; окрім паролів і `ZIGBEE_DEVICE`, тут `MQTT_*` (підписник у бекенді), `Z2M_METER_MODEL` (модель смартметра — напруга/струм), `Z2M_GROUND_MODEL` (модель вимірювача опору заземлення) і `Z2M_STALE_SECONDS`. Порожня модель = автовибір першого пристрою з потрібними полями; friendly name не використовується ніколи.
 - **`docker-compose.yml`** — сервіси `db`, `backend`, `nginx`, `mosquitto`, `zigbee2mqtt`; порти `80` (редирект), `443`, `1883` (MQTT) і `8080` (панель Z2M); томи `pgdata` (дані БД) і `mosquitto_data` (черги й retained-повідомлення).
 - **`mosquitto/config/mosquitto.conf`** — `listener 1883`, `allow_anonymous true` (перехід на `password_file` описаний у коментарях), `persistence` у `/mosquitto/data`, лог у stdout.
 - **`zigbee2mqtt/data/configuration.yaml`** — робоча конфігурація шлюзу (у git не потрапляє) і єдине джерело налаштувань Z2M: `mqtt.server: mqtt://mosquitto:1883` (ім'я сервісу в мережі compose), `serial.port`/`serial.adapter`, `frontend.enabled: true`, згенеровані `pan_id`/`network_key`. Env-змінних `ZIGBEE2MQTT_CONFIG_*` у compose немає навмисно: Z2M записує їх у цей файл при кожній зміні налаштувань, тому вони перетирали б ваші значення.
