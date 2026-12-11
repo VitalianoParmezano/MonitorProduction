@@ -1,7 +1,7 @@
 // Адмінка: замовлення, моделі з нормами, техпроцеси, база даних (конструктор і SQL-консоль).
 import { apiGet } from "/shared/api.js";
 import { renderCard } from "/shared/card.js?v=order-id";
-import { createProcessEditor } from "./process-editor.js";
+import { createProcessEditor } from "./process-editor.js?v=model-instruction";
 import { showMessage, el } from "/shared/ui.js?v=order-terms";
 import { bindEnter } from "/shared/scanner.js";
 import { mountOrders } from "/shared/orders.js?v=order-table";
@@ -186,6 +186,34 @@ function hideEditor() {
   document.getElementById("models-list").scrollIntoView();
 }
 
+// Інструкції (PDF) до техоперацій моделі: завантаження й видалення з редактора.
+// Один файл на пару «модель + техоперація», тому повторне завантаження замінює його.
+function instructionHandlers() {
+  return {
+    async onUploadInstruction(opId, file) {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await adminFetch(
+        `/api/admin/products/${state.selectedModelId}/operations/${opId}/instruction`,
+        { method: "POST", body: fd },
+      );
+      showMessage("Інструкцію збережено", "ok");
+      return res;
+    },
+    async onDeleteInstruction(opId) {
+      const ok = await showDialog({
+        title: `Прибрати інструкцію техоперації «${opName(opId)}»?`,
+        action: "Прибрати",
+        danger: true,
+      });
+      if (!ok) return false;
+      await aDelete(`/api/admin/products/${state.selectedModelId}/operations/${opId}/instruction`);
+      showMessage("Інструкцію прибрано", "ok");
+      return true;
+    },
+  };
+}
+
 async function selectModel(id) {
   state.selectedModelId = id;
   const product = state.products.find((p) => p.id === id);
@@ -207,8 +235,13 @@ async function selectModel(id) {
 
   try {
     const proc = await aGet(`/api/admin/products/${id}/process`);
-    state.editor = createProcessEditor(document.getElementById("process-editor"), state.allOps);
+    state.editor = createProcessEditor(
+      document.getElementById("process-editor"),
+      state.allOps,
+      instructionHandlers(),
+    );
     state.editor.setOperations(proc.operations);
+    state.editor.setInstructions(proc.instructions || []);
     renderNormsForm(product);
   } catch (e) {
     showMessage(e.message, "err");

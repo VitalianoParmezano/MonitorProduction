@@ -55,6 +55,11 @@ def _is_pdf(content: bytes) -> bool:
     return content[:5] == b"%PDF-"
 
 
+def _instruction_url(pdf_path) -> str | None:
+    """Публічне посилання на PDF-інструкцію (файли роздає Nginx із uploads/)."""
+    return f"/uploads/instructions/{pdf_path}" if pdf_path else None
+
+
 def _save_limits(conn, id_product: int, limits: list) -> None:
     for l in limits:
         cid = l["id_characteristic"]
@@ -218,7 +223,17 @@ def products_delete(product_id: int):
     refs = db.fetch_one("SELECT count(*) AS n FROM batches WHERE id_product = %s", (product_id,))
     if refs["n"] > 0:
         raise HTTPException(status_code=409, detail="Модель має партії; видалення неможливе")
+    # Файли інструкцій каскад із БД не прибирає: шляхи читаємо до DELETE.
+    instructions = db.fetch_all(
+        "SELECT pdf_path FROM tech_operation_instruction WHERE id_product = %s",
+        (product_id,),
+    )
     db.execute("DELETE FROM products WHERE id = %s", (product_id,))
+    for row in instructions:
+        try:
+            os.remove(os.path.join(config.INSTRUCTIONS_DIR, row["pdf_path"]))
+        except FileNotFoundError:
+            pass
     return {"ok": True}
 
 
@@ -249,13 +264,113 @@ async def products_datasheet(product_id: int, file: UploadFile = File(...)):
     return _product_dict(product_id)
 
 
+# --- Інструкція до техоперації моделі (PDF) ---
+
+@router.post("/products/{product_id}/operations/{op_id}/instruction")
+async def instruction_upload(product_id: int, op_id: int, file: UploadFile = File(...)):
+    """Завантажити (або замінити) PDF-інструкцію до техоперації моделі.
+
+    Один файл на пару «модель + техоперація»: повторне завантаження перезаписує
+    рядок `tech_operation_instruction` і видаляє попередній файл після запису в БД.
+    """
+    if db.fetch_one("SELECT id FROM products WHERE id = %s", (product_id,)) is None:
+        raise HTTPException(status_code=404, detail="Модель не знайдено")
+    if db.fetch_one("SELECT id FROM tech_operation WHERE id = %s", (op_id,)) is None:
+        raise HTTPException(status_code=404, detail="Техоперацію не знайдено")
+
+    content = await file.read()
+    if len(content) > config.MAX_INSTRUCTION_SIZE:
+        raise HTTPException(status_code=413, detail="Файл завеликий")
+    if not _is_pdf(content):
+        raise HTTPException(status_code=422, detail="Потрібен PDF-файл")
+
+    filename = f"{uuid.uuid4()}.pdf"
+    new_path = os.path.join(config.INSTRUCTIONS_DIR, filename)
+    with open(new_path, "wb") as f:
+        f.write(content)
+
+    old = None
+    try:
+        with db.get_pool().connection() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT pdf_path FROM tech_operation_instruction "
+                    "WHERE id_product = %s AND id_tech_operation = %s",
+                    (product_id, op_id),
+                ).fetchone()
+                old = row["pdf_path"] if row else None
+                conn.execute(
+                    """
+                    INSERT INTO tech_operation_instruction (id_product, id_tech_operation, pdf_path)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (id_product, id_tech_operation)
+                    DO UPDATE SET pdf_path = EXCLUDED.pdf_path
+                    """,
+                    (product_id, op_id, filename),
+                )
+    except BaseException:
+        try:
+            os.remove(new_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+    if old:
+        try:
+            os.remove(os.path.join(config.INSTRUCTIONS_DIR, old))
+        except FileNotFoundError:
+            pass
+
+    return {"id_tech_operation": op_id, "instruction_url": _instruction_url(filename)}
+
+
+@router.delete("/products/{product_id}/operations/{op_id}/instruction")
+def instruction_delete(product_id: int, op_id: int):
+    row = db.fetch_one(
+        "SELECT pdf_path FROM tech_operation_instruction "
+        "WHERE id_product = %s AND id_tech_operation = %s",
+        (product_id, op_id),
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Інструкції для цієї техоперації немає")
+    db.execute(
+        "DELETE FROM tech_operation_instruction WHERE id_product = %s AND id_tech_operation = %s",
+        (product_id, op_id),
+    )
+    try:
+        os.remove(os.path.join(config.INSTRUCTIONS_DIR, row["pdf_path"]))
+    except FileNotFoundError:
+        pass
+    return {"ok": True}
+
+
 # --- Техпроцес моделі ---
 
 @router.get("/products/{product_id}/process")
 def process_get(product_id: int):
     if db.fetch_one("SELECT id FROM products WHERE id = %s", (product_id,)) is None:
         raise HTTPException(status_code=404, detail="Модель не знайдено")
-    return {"operations": [r["id_tech_operation"] for r in _process_list(product_id)]}
+    instructions = db.fetch_all(
+        """
+        SELECT i.id_tech_operation, i.pdf_path
+        FROM tech_operation_instruction i
+        JOIN tech_process tp
+          ON tp.id_product = i.id_product AND tp.id_tech_operation = i.id_tech_operation
+        WHERE i.id_product = %s
+        ORDER BY tp.position
+        """,
+        (product_id,),
+    )
+    return {
+        "operations": [r["id_tech_operation"] for r in _process_list(product_id)],
+        "instructions": [
+            {
+                "id_tech_operation": r["id_tech_operation"],
+                "instruction_url": _instruction_url(r["pdf_path"]),
+            }
+            for r in instructions
+        ],
+    }
 
 
 @router.put("/products/{product_id}/process")
