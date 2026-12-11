@@ -279,7 +279,7 @@
           photoState.stream = await navigator.mediaDevices.getUserMedia(constraints);
           video.srcObject = photoState.stream;
         } catch {
-          showMessage("Немає доступу до камери (потрібен HTTPS)", "err");
+          showMessage("Немає доступу до камери", "err");
         }
       }
 
