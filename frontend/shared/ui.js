@@ -42,6 +42,15 @@ export function hideMessage() {
 
 let audioCtx = null;
 
+export function unlockSound() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  } catch {
+    /* станція працює і без звуку */
+  }
+}
+
 function beep(freq, duration) {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();

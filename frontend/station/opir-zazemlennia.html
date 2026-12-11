@@ -6,7 +6,7 @@
   <!-- ІД техоперації жорстко прописаний і збігається з tech_operation.id у БД -->
   <meta name="tech-operation-id" content="3">
   <title>Опір заземлення</title>
-  <link rel="stylesheet" href="/shared/style.css?v=station-page">
+  <link rel="stylesheet" href="/shared/style.css?v=fullscreen-icons">
 </head>
 <body class="station-page">
   <header class="topbar">
@@ -14,6 +14,7 @@
     <div id="clock"></div>
     <div id="station-title">Опір заземлення</div>
     <div id="batch-info">Замовлення не відкрито</div>
+    <button id="fullscreen-toggle" class="fullscreen-toggle" type="button" hidden></button>
   </header>
 
   <main>
@@ -24,7 +25,6 @@
         <label>Штрихкод світильника
           <input id="barcode" data-scan autocomplete="off">
         </label>
-        <button id="enter-btn" class="primary" style="flex:0 0 auto">Ввести</button>
       </div>
 
       <div id="fields" style="margin-top:14px"></div>
@@ -46,14 +46,16 @@
     // значень можна повернути за зразком perevirka-robotozdatnosti.html.
 
     import { apiGet, apiPost } from "/shared/api.js";
-    import { showMessage, hideMessage, playSound, setBusy, commaToDot } from "/shared/ui.js?v=order-terms";
+    import { showMessage, hideMessage, playSound, unlockSound, setBusy, commaToDot } from "/shared/ui.js?v=defect-alert";
+    import { showDefectDialog } from "/shared/dialog.js?v=defect-procedure";
+    import { bindFullscreen } from "/shared/fullscreen.js?v=browser-mode";
     import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
     const params = new URLSearchParams(location.search);
     const ws = params.get("ws");
 
     const barcodeInput = document.getElementById("barcode");
-    const enterBtn = document.getElementById("enter-btn");
+    let lookupInProgress = false;
     const submitBtn = document.getElementById("submit-btn");
     const fieldsBox = document.getElementById("fields");
 
@@ -110,13 +112,14 @@
     }
 
     async function lookupBarcode() {
+      if (!info || lookupInProgress) return;
       const barcode = barcodeInput.value.trim();
       if (!barcode) {
         showMessage("Відскануйте штрихкод світильника", "err");
         focusAndSelect(barcodeInput);
         return;
       }
-      setBusy(enterBtn, true);
+      lookupInProgress = true;
       try {
         await apiGet(`/api/units/${encodeURIComponent(barcode)}`);
         hideMessage();
@@ -135,7 +138,7 @@
           showMessage(e.message, "err");
         }
       } finally {
-        setBusy(enterBtn, false);
+        lookupInProgress = false;
       }
     }
 
@@ -176,6 +179,7 @@
     }
 
     async function submit() {
+      if (submitBtn.disabled) return;
       const barcode = barcodeInput.value.trim();
       if (!barcode) {
         showMessage("Відскануйте штрихкод світильника", "err");
@@ -185,12 +189,18 @@
       const values = collectValues();
       if (values === null) return;
 
+      unlockSound();
       setBusy(submitBtn, true);
       try {
         const c = await apiPost("/api/results", { barcode, id_tech_operation: OP_ID, values });
         const kind = verdictFromCard(c);
-        showMessage(kind === "ok" ? "Збережено" : "Поза нормою", kind);
         playSound(kind);
+        if (kind === "err") {
+          hideMessage();
+          await showDefectDialog();
+        } else {
+          showMessage("Збережено", "ok");
+        }
         resetAfterSubmit();
         refreshBatch();
       } catch (e) {
@@ -220,9 +230,9 @@
       }
     }
 
-    enterBtn.addEventListener("click", lookupBarcode);
     submitBtn.addEventListener("click", submit);
     bindEnter(barcodeInput, lookupBarcode);
+    bindFullscreen(document.getElementById("fullscreen-toggle"), showMessage);
 
     // --- Ініціалізація ---
 
