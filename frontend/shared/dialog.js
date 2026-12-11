@@ -1,5 +1,27 @@
 import { el } from "./ui.js?v=order-terms";
 
+export function showDefectDialog() {
+  const dialog = el("dialog", {
+    class: "app-dialog defect-alert",
+    "aria-labelledby": "defect-heading",
+    "aria-describedby": "defect-instructions",
+  });
+  const heading = el("h2", { id: "defect-heading", tabindex: "-1", autofocus: "", text: "Збій" });
+  const instructions = el("p", { id: "defect-instructions", text: "Дотримуйтесь процедури роботи з невідповідною продукцією." });
+  const button = el("button", { type: "button", class: "primary", text: "Продовжити" });
+  dialog.append(heading, instructions, el("div", { class: "app-dialog-actions" }, button));
+  dialog.addEventListener("cancel", (event) => event.preventDefault());
+  button.addEventListener("click", () => dialog.close());
+  document.body.appendChild(dialog);
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve();
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 export function showDialog({ title, fields = [], action, danger = false }) {
   const dialog = el("dialog", { class: "app-dialog", "aria-labelledby": "app-dialog-title" });
   const heading = el("h2", { id: "app-dialog-title", text: title });
