@@ -5,9 +5,16 @@ certs/
 # uploaded files (photos, datasheets)
 uploads/
 
-# zigbee2mqtt: у data/ лежить configuration.yaml з мережевим ключем і database.db
+# zigbee2mqtt: робочий configuration.yaml (з мережевим ключем), database.db і логи
+# генерує сам контейнер (mount ./zigbee2mqtt:/app/data); у репозиторії лише
+# configuration.example.yaml і external_converters/.
 zigbee2mqtt/data/*
 !zigbee2mqtt/data/.gitkeep
+zigbee2mqtt/configuration.yaml
+zigbee2mqtt/database.db
+zigbee2mqtt/state.json
+zigbee2mqtt/coordinator_backup.json
+zigbee2mqtt/log/
 
 # python
 __pycache__/

@@ -286,7 +286,7 @@ SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max
 | `id` | BIGSERIAL, PK | так | Автоматичний номер. В інтерфейсі «Партія №{id} — {name}». |
 | `name` | TEXT | так | Назва партії (наприклад, номер замовлення). Можна редагувати. |
 | `id_product` | BIGINT, FK | так | Модель світильників у партії. Одна партія це одна модель. |
-| `planned_qty` | INT, ≥ 0 | так | План: скільки світильників планується виготовити. Нічого не блокує, може змінюватися. |
+| `planned_qty` | INT, ≥ 0 | так | План: скільки світильників планується виготовити. Коли світильників у партії вже не менше, нові не створюються (перевірка в бекенді, розділ 10); сам `planned_qty` можна змінювати будь-коли. `0` = «план не задано», кількість не обмежується. |
 | `status` | TEXT | так | `open` (поточна) або `closed`. За замовчуванням `open`. |
 | `notes` | TEXT | ні | Вільні примітки. |
 | `created_at` | TIMESTAMPTZ | так | Коли партію створено. |
@@ -370,6 +370,7 @@ SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max
 | Число чи текст за характеристикою: якщо `unit` заповнений, потрібне число; інакше текст | **бекенд** | 422 |
 | Штрихкоди не порожні, штрихкод світильника ≠ штрихкоду драйвера | **бекенд** | 422 |
 | Світильник створює лише перша техоперація процесу моделі відкритої партії | **бекенд** | 404 / 409 |
+| Кількість світильників партії менша за `planned_qty` (план 0 = без обмеження) | **бекенд** | 409 «План партії виконано» |
 | Техоперація входить у процес моделі світильника | **бекенд** | 409 |
 | `min_value <= max_value` у формі норм, норма лише для числових характеристик | **інтерфейс і бекенд** | 422 |
 | Значення поза нормою (навіть абсурдно велике) | **ніхто не блокує** | записується, `is_ok = FALSE`, світильник показується проблемним |
@@ -542,6 +543,34 @@ GROUP BY b.id;
 ```
 
 Партія без світильників дає `started = 0`, `done = 0`, `with_defect = 0`.
+
+**Перевірка плану при створенні світильника** (`results.resolve_unit()`, у тій самій транзакції, що й запис результату):
+
+```sql
+-- 1. заблокувати рядок відкритої партії; немає рядка: 409 «Немає відкритої партії»
+SELECT id, id_product, planned_qty FROM batches WHERE status = 'open' FOR UPDATE;
+-- 2. «Хід» рахується окремим запитом після блокування; planned_qty > 0 AND started >= planned_qty: 409 «План партії виконано»
+SELECT count(*) AS started FROM units WHERE id_batch = %s;
+-- 3. світильник створює лише перша техоперація процесу моделі партії
+SELECT id_tech_operation FROM tech_process WHERE id_product = %s ORDER BY position LIMIT 1;
+-- 4. створення
+INSERT INTO units (barcode, id_batch) VALUES (%s, %s) RETURNING id;
+```
+
+**Чи час закривати партію** (`results.close_batch_if_finished()` після запису результату, та сама транзакція):
+
+```sql
+SELECT b.id, b.planned_qty,
+       (SELECT count(*) FROM units u WHERE u.id_batch = b.id)              AS started,
+       (SELECT count(*) FROM units u
+          JOIN unit_progress up ON up.id_unit = u.id
+         WHERE u.id_batch = b.id AND up.is_done)                           AS done
+FROM units t
+JOIN batches b ON b.id = t.id_batch
+WHERE t.id = %s AND b.status = 'open';
+-- умова закриття: planned_qty > 0 і started >= planned_qty і done >= planned_qty
+UPDATE batches SET status = 'closed' WHERE id = %s AND status = 'open';
+```
 
 **Світильники, що не відповідають нормам:**
 

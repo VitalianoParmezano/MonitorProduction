@@ -2,6 +2,8 @@
 
 Спільна логіка для всіх техоперацій (POST /api/results і POST /api/results/photo).
 Обробники в routers/public.py лише розбирають тіло запиту й викликають функції звідси.
+Тут же правило плану (розділ 5 README): коли «Хід» партії досяг «Плану», новий
+світильник не створюється, а коли всі світильники готові — партія закривається сама.
 """
 import math
 
@@ -12,6 +14,18 @@ DRIVER_CHARACTERISTIC_ID = 1
 PHOTO_CHARACTERISTIC_ID = 4
 
 MAX_BARCODE_LEN = 128
+
+# Текст 409, коли план партії вичерпано. Видимий переклад для інтерфейсу —
+# словник orderMessages у frontend/shared/ui.js (як і «Немає відкритої партії»).
+PLAN_FULL_DETAIL = "План партії виконано"
+
+
+def is_plan_full(planned_qty: int, started: int) -> bool:
+    """Чи вичерпано план партії: «Хід» (started) дійшов до «Плану».
+
+    План 0 означає «план не задано», тому кількість не обмежується.
+    """
+    return planned_qty > 0 and started >= planned_qty
 
 
 def _clean_barcode(barcode) -> str:
@@ -80,18 +94,27 @@ def resolve_unit(conn, barcode: str, id_tech_operation: int) -> int:
             )
         return unit_id
 
-    # Світильника немає: створити можна лише першою техоперацією відкритої партії.
-    first = conn.execute(
-        """
-        SELECT tp.id_tech_operation, b.id AS id_batch
-        FROM batches b
-        JOIN tech_process tp ON tp.id_product = b.id_product
-        WHERE b.status = 'open'
-        ORDER BY tp.position
-        LIMIT 1
-        """
+    # Світильника немає: створити можна лише першою техоперацією відкритої партії
+    # і лише поки в партії не вичерпано план. Рядок партії блокуємо (FOR UPDATE),
+    # щоб два одночасні скани на різних станціях не перевищили план.
+    batch = conn.execute(
+        "SELECT id, id_product, planned_qty FROM batches WHERE status = 'open' FOR UPDATE"
     ).fetchone()
+    if batch is None:
+        raise HTTPException(status_code=409, detail="Немає відкритої партії")
 
+    # Лічильник читаємо окремим запитом після блокування: він бачить світильники,
+    # які щойно додав інший оператор, тож «Хід» ніколи не перевищить «План».
+    started = conn.execute(
+        "SELECT count(*) AS n FROM units WHERE id_batch = %s", (batch["id"],)
+    ).fetchone()["n"]
+    if is_plan_full(batch["planned_qty"], started):
+        raise HTTPException(status_code=409, detail=PLAN_FULL_DETAIL)
+
+    first = conn.execute(
+        "SELECT id_tech_operation FROM tech_process WHERE id_product = %s ORDER BY position LIMIT 1",
+        (batch["id_product"],),
+    ).fetchone()
     if first is None:
         raise HTTPException(status_code=409, detail="Немає відкритої партії")
     if first["id_tech_operation"] != id_tech_operation:
@@ -99,10 +122,40 @@ def resolve_unit(conn, barcode: str, id_tech_operation: int) -> int:
 
     return conn.execute(
         "INSERT INTO units (barcode, id_batch) VALUES (%s, %s) RETURNING id",
-        (barcode, first["id_batch"]),
+        (barcode, batch["id"]),
     ).fetchone()["id"]
 
 
+def close_batch_if_finished(conn, unit_id: int) -> bool:
+    """Закрити партію, коли план виконано і всі її світильники готові.
+
+    Викликається після запису результатів (та сама транзакція): щойно «Факт»
+    зрівнявся з «Планом», відкритих партій не лишається, тож нові світильники
+    не створюються навіть теоретично. Закривати раніше — при «Хід = План», але
+    незавершених операціях — не можна: закрита партія не має робочих станцій,
+    і оператори не змогли б доопрацювати останні світильники (розділ 5 README).
+    """
+    row = conn.execute(
+        """
+        SELECT b.id, b.planned_qty,
+               (SELECT count(*) FROM units u WHERE u.id_batch = b.id) AS started,
+               (SELECT count(*) FROM units u
+                  JOIN unit_progress up ON up.id_unit = u.id
+                 WHERE u.id_batch = b.id AND up.is_done) AS done
+        FROM units t
+        JOIN batches b ON b.id = t.id_batch
+        WHERE t.id = %s AND b.status = 'open'
+        """,
+        (unit_id,),
+    ).fetchone()
+    if row is None or not is_plan_full(row["planned_qty"], row["started"]):
+        return False
+    if row["done"] < row["planned_qty"]:
+        return False
+    conn.execute(
+        "UPDATE batches SET status = 'closed' WHERE id = %s AND status = 'open'", (row["id"],)
+    )
+    return True
 
 
 def record_operation(conn, barcode: str, id_tech_operation: int, values: list) -> int:
@@ -183,6 +236,8 @@ def record_operation(conn, barcode: str, id_tech_operation: int, values: list) -
                 (unit_id, cid, txt),
             )
 
+    # План виконано і всі світильники партії готові — замовлення закривається саме.
+    close_batch_if_finished(conn, unit_id)
     return unit_id
 
 

@@ -174,6 +174,9 @@ def _batch_summary(row) -> dict:
         "started": row["started"],
         "done": row["done"],
         "with_defect": row["with_defect"],
+        # План вичерпано: новий світильник не створиться (правило в results.py).
+        # Прапорець віддаємо фронтенду, щоб він не рахував це правило сам.
+        "is_plan_full": results.is_plan_full(row["planned_qty"], row["started"]),
     }
 
 
@@ -422,6 +425,9 @@ async def post_photo(
                 results.write_photo_result(conn, unit_id, id_characteristic, filename)
                 if electrical:
                     results.write_electrical_values(conn, unit_id, id_tech_operation, electrical)
+                # Фото останньої техоперації робить світильник готовим: якщо план
+                # виконано, партія закривається сама (розділ 5 README).
+                results.close_batch_if_finished(conn, unit_id)
     except BaseException:
         try:
             os.remove(new_path)
