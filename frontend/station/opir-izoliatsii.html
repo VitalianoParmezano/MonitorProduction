@@ -6,7 +6,7 @@
   <!-- ІД техоперації жорстко прописаний і збігається з tech_operation.id у БД -->
   <meta name="tech-operation-id" content="2">
   <title>Опір ізоляції</title>
-  <link rel="stylesheet" href="/shared/style.css?v=fullscreen-icons">
+  <link rel="stylesheet" href="/shared/style.css?v=instruction-wide">
 </head>
 <body class="station-page">
   <header class="topbar">
@@ -43,6 +43,7 @@
     import { apiGet, apiPost } from "/shared/api.js";
     import { showMessage, hideMessage, playSound, unlockSound, setBusy, commaToDot } from "/shared/ui.js?v=defect-alert";
     import { showDefectDialog } from "/shared/dialog.js?v=defect-procedure";
+    import { mountStationInstruction } from "/shared/station-instruction.js?v=pdf-viewer";
     import { bindFullscreen } from "/shared/fullscreen.js?v=browser-mode";
     import { bindEnter, focusAndSelect } from "/shared/scanner.js";
 
@@ -65,7 +66,10 @@
       return c.unit != null && c.unit !== "";
     }
 
+    const updateInstruction = mountStationInstruction(document.querySelector("main"));
+
     function renderBatch() {
+      updateInstruction(info?.instruction_url);
       const box = document.getElementById("batch-info");
       const b = info && info.batch;
       if (!b) {
@@ -219,6 +223,7 @@
       try {
         const op = await apiGet(`/api/tech-operations/${OP_ID}`);
         info.batch = op.batch;
+        info.instruction_url = op.instruction_url;
         renderBatch();
       } catch {
         /* тимчасова помилка мережі */
