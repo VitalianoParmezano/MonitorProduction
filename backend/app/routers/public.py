@@ -264,6 +264,17 @@ def tech_operation(op_id: int):
         LIMIT 1
         """
     )
+    batch = _current_batch()
+    instruction = None
+    if batch:
+        instruction = db.fetch_one(
+            """
+            SELECT pdf_path
+            FROM tech_operation_instruction
+            WHERE id_product = %s AND id_tech_operation = %s
+            """,
+            (batch["id_product"], op_id),
+        )
     return {
         "id": op["id"],
         "name": op["name"],
@@ -271,7 +282,8 @@ def tech_operation(op_id: int):
             {"id": c["id"], "name": c["name"], "unit": c["unit"]} for c in chars
         ],
         "is_first_for_open_batch": first is not None and first["id_tech_operation"] == op_id,
-        "batch": _current_batch(),
+        "batch": batch,
+        "instruction_url": f"/uploads/instructions/{instruction['pdf_path']}" if instruction else None,
     }
 
 

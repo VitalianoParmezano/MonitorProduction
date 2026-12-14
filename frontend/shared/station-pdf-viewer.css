@@ -1,0 +1,9 @@
+:root { --toolbar-height: 0px; }
+
+.toolbar,
+#secondaryToolbar,
+#viewsManager {
+  display: none !important;
+}
+
+#viewerContainer { inset: 0; }

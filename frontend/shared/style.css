@@ -92,7 +92,7 @@ main {
 .station-page, .clock-page { --page-width: 850px; }
 .station-page .topbar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   column-gap: 14px;
   row-gap: 2px;
 }
@@ -121,6 +121,45 @@ main {
   flex: 0 1 auto;
   min-width: min(100%, 160px);
   min-height: 46px;
+}
+
+.station-page .station-instruction-toggle {
+  grid-area: 1 / 5 / 3 / 6;
+  min-height: 44px;
+  color: var(--interactive);
+}
+.station-instruction-toggle[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--interactive);
+  color: var(--on-accent);
+}
+.station-page main:has(.station-instruction) > .card:first-child {
+  width: 100%;
+  max-width: 540px;
+  margin-inline: auto;
+}
+.station-instruction-preview iframe {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 65vh, 820px);
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+@media (min-width: 900px) {
+  .station-page main:has(.station-instruction:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 20px;
+    max-width: 1680px;
+  }
+  .station-page main:has(.station-instruction:not([hidden])) > .card:first-child {
+    margin-inline-end: 0;
+  }
+  .station-page .station-instruction { padding-inline: clamp(16px, 2vw, 24px); }
+  .station-instruction-preview iframe { height: clamp(420px, 72vh, 1000px); }
 }
 
 h1, h2, h3 { line-height: 1.25; overflow-wrap: anywhere; }
@@ -448,12 +487,16 @@ pre.result-table { overflow: auto; background: var(--surface); padding: 10px; bo
   .orders-table .order-actions button { width: auto; max-width: 100%; margin-top: 0; }
 }
 
+@media (max-width: 600px) {
+  .station-page .topbar { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .station-page .home-link { grid-row: 1 / 4; align-self: start; }
+  .station-page #station-title { grid-column: 2 / 5; }
+  .station-page #clock { grid-area: 2 / 2; text-align: left; }
+  .station-page #batch-info { grid-area: 3 / 2 / 4 / 5; }
+  .station-page .fullscreen-toggle { grid-area: 2 / 3; }
+  .station-page .station-instruction-toggle { grid-area: 2 / 4; }
+}
+
 @media (max-width: 420px) {
   .nav-card { grid-template-columns: 1fr; }
-  .station-page .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
-  .station-page .home-link { grid-row: 1 / 4; align-self: start; }
-  .station-page #station-title { grid-column: 2 / 4; }
-  .station-page #clock { grid-area: 2 / 2; text-align: left; }
-  .station-page #batch-info { grid-area: 3 / 2 / 4 / 4; }
-  .station-page .fullscreen-toggle { grid-area: 2 / 3; }
 }
