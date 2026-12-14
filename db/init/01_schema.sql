@@ -1,4 +1,4 @@
--- Monitor Production: схема БД (8 таблиць і 2 представлення).
+-- Monitor Production: схема БД (9 таблиць і 2 представлення).
 -- Виконується лише на порожньому томі (docker-entrypoint-initdb.d).
 -- Єдине джерело правди про таблиці й поля: DATABASE.md, розділ 4.
 
@@ -43,7 +43,17 @@ CREATE TABLE tech_process (
     UNIQUE (id_product, position)
 );
 
--- 6. Партії (замовлення)
+-- 6. Інструкція до техоперації для конкретної моделі (PDF).
+-- Один файл на пару «модель + техоперація»; у БД лише ім'я файлу
+-- відносно uploads/instructions/ (як products.datasheet_path).
+CREATE TABLE tech_operation_instruction (
+    id_product        BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    id_tech_operation BIGINT NOT NULL REFERENCES tech_operation(id) ON DELETE CASCADE,
+    pdf_path          TEXT   NOT NULL,
+    PRIMARY KEY (id_product, id_tech_operation)
+);
+
+-- 7. Партії (замовлення)
 CREATE TABLE batches (
     id          BIGSERIAL PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -56,7 +66,7 @@ CREATE TABLE batches (
 -- не більше однієї відкритої партії одночасно
 CREATE UNIQUE INDEX one_open_batch ON batches ((true)) WHERE status = 'open';
 
--- 7. Фізичні світильники
+-- 8. Фізичні світильники
 CREATE TABLE units (
     id         BIGSERIAL PRIMARY KEY,
     barcode    TEXT NOT NULL UNIQUE,
@@ -66,7 +76,7 @@ CREATE TABLE units (
 );
 CREATE INDEX units_batch_idx ON units(id_batch);
 
--- 8. Результати: один рядок на (світильник, характеристика)
+-- 9. Результати: один рядок на (світильник, характеристика)
 CREATE TABLE results (
     id                BIGSERIAL PRIMARY KEY,
     id_unit           BIGINT NOT NULL REFERENCES units(id) ON DELETE CASCADE,

@@ -22,10 +22,12 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin")
 UPLOADS_DIR = os.environ.get("UPLOADS_DIR", "/app/uploads")
 PHOTOS_DIR = os.path.join(UPLOADS_DIR, "photos")
 DATASHEETS_DIR = os.path.join(UPLOADS_DIR, "datasheets")
+INSTRUCTIONS_DIR = os.path.join(UPLOADS_DIR, "instructions")
 
 # Ліміти розміру файлів; мають збігатися з client_max_body_size у Nginx.
 MAX_PHOTO_SIZE = 10 * 1024 * 1024      # 10 МБ
 MAX_DATASHEET_SIZE = 30 * 1024 * 1024  # 30 МБ
+MAX_INSTRUCTION_SIZE = 30 * 1024 * 1024  # 30 МБ
 
 # SQL-консоль (лише для читання)
 SQL_TIMEOUT = "3s"
@@ -54,3 +56,4 @@ def ensure_dirs() -> None:
     """Створити директорії для завантажених файлів, якщо їх немає."""
     os.makedirs(PHOTOS_DIR, exist_ok=True)
     os.makedirs(DATASHEETS_DIR, exist_ok=True)
+    os.makedirs(INSTRUCTIONS_DIR, exist_ok=True)

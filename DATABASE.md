@@ -1,6 +1,6 @@
 # База даних Monitor Production
 
-Опис структури PostgreSQL 16: таблиці, поля, зв'язки, представлення та правила. Схема з восьми таблиць і двох представлень (розрахунок придатності та прогрес світильника). Файли ініціалізації: `db/init/01_schema.sql`, `02_reference.sql`, `03_roles.sh`. Цей файл є єдиним джерелом правди про таблиці й поля; `README.md` описує поведінку системи.
+Опис структури PostgreSQL 16: таблиці, поля, зв'язки, представлення та правила. Схема з дев'яти таблиць і двох представлень (розрахунок придатності та прогрес світильника). Файли ініціалізації: `db/init/01_schema.sql`, `02_reference.sql`, `03_roles.sh`. Цей файл є єдиним джерелом правди про таблиці й поля; `README.md` описує поведінку системи.
 
 ## Зміст
 
@@ -53,11 +53,13 @@
 tech_operation 1──N tech_characteristics
 tech_operation 1──N tech_process N──1 products 1──N batches 1──N units 1──N results N──1 tech_characteristics
 products 1──N product_limits N──1 tech_characteristics
+products 1──N tech_operation_instruction N──1 tech_operation
 ```
 
 - `tech_characteristics.id_tech_operation` → `tech_operation.id` (при видаленні техоперації її характеристики видаляються, якщо на них немає результатів чи норм)
 - `product_limits.id_product` → `products.id` (при видаленні моделі її норми видаляються), `.id_characteristic` → `tech_characteristics.id`
 - `tech_process.id_product` → `products.id` (при видаленні моделі її процес видаляється), `.id_tech_operation` → `tech_operation.id`
+- `tech_operation_instruction.id_product` → `products.id`, `.id_tech_operation` → `tech_operation.id` (обидва `ON DELETE CASCADE`)
 - `batches.id_product` → `products.id`
 - `units.id_batch` → `batches.id`
 - `results.id_unit` → `units.id` (при видаленні світильника його результати видаляються), `.id_characteristic` → `tech_characteristics.id`
@@ -108,7 +110,17 @@ CREATE TABLE tech_process (
     UNIQUE (id_product, position)
 );
 
--- 6. Партії (замовлення)
+-- 6. Інструкція до техоперації для конкретної моделі (PDF).
+-- Один файл на пару «модель + техоперація»; у БД лише ім'я файлу
+-- відносно uploads/instructions/ (як products.datasheet_path).
+CREATE TABLE tech_operation_instruction (
+    id_product        BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    id_tech_operation BIGINT NOT NULL REFERENCES tech_operation(id) ON DELETE CASCADE,
+    pdf_path          TEXT   NOT NULL,
+    PRIMARY KEY (id_product, id_tech_operation)
+);
+
+-- 7. Партії (замовлення)
 CREATE TABLE batches (
     id          BIGSERIAL PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -121,7 +133,7 @@ CREATE TABLE batches (
 -- не більше однієї відкритої партії одночасно
 CREATE UNIQUE INDEX one_open_batch ON batches ((true)) WHERE status = 'open';
 
--- 7. Фізичні світильники
+-- 8. Фізичні світильники
 CREATE TABLE units (
     id         BIGSERIAL PRIMARY KEY,
     barcode    TEXT NOT NULL UNIQUE,
@@ -131,7 +143,7 @@ CREATE TABLE units (
 );
 CREATE INDEX units_batch_idx ON units(id_batch);
 
--- 8. Результати: один рядок на (світильник, характеристика)
+-- 9. Результати: один рядок на (світильник, характеристика)
 CREATE TABLE results (
     id                BIGSERIAL PRIMARY KEY,
     id_unit           BIGINT NOT NULL REFERENCES units(id) ON DELETE CASCADE,
@@ -277,6 +289,22 @@ SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max
 - Зміна процесу діє одразу на всі партії моделі. Збережені результати не видаляються.
 - `position` визначає порядок відображення і те, яка техоперація **створює світильники** (перша) та яка вважається **останньою** («готово»).
 
+### tech_operation_instruction
+
+Інструкція (PDF) до техоперації **для конкретної моделі**. Один рядок = один файл на пару «модель + техоперація»; завантажується й видаляється в адмінці, у редакторі техпроцесу моделі.
+
+| Поле | Тип | Обов'язкове | Призначення |
+|------|-----|-------------|-------------|
+| `id_product` | BIGINT, FK | так | Модель. Входить у первинний ключ. Видалення моделі видаляє її інструкції. |
+| `id_tech_operation` | BIGINT, FK | так | Техоперація. Входить у первинний ключ: на пару «модель + техоперація» один файл. |
+| `pdf_path` | TEXT | так | Ім'я файлу відносно `uploads/instructions/` (UUID + `.pdf`), як `products.datasheet_path`. |
+
+Правила:
+
+- Файл лежить на диску, у БД лише шлях. Заміна інструкції перезаписує рядок (`ON CONFLICT (id_product, id_tech_operation) DO UPDATE`) і видаляє попередній файл **після** успішного запису в БД; видалення моделі прибирає файли її інструкцій (з роботи в бекенді, каскад із БД файли не чіпає).
+- Ключ навмисно **не** посилається на `tech_process`: збереження техпроцесу моделі видаляє його рядки й вставляє заново, тому `FK` на `tech_process` знищував би інструкції при кожному збереженні. Рядок лишається, навіть якщо техоперацію тимчасово прибрали з процесу; у редакторі показуються інструкції лише тих техоперацій, що входять у процес.
+- Інструкція не впливає на результати, вердикти й прогрес: це довідковий файл для оператора.
+
 ### batches
 
 Партія: група світильників однієї моделі з планом і назвою.
@@ -373,6 +401,7 @@ SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max
 | Кількість світильників партії менша за `planned_qty` (план 0 = без обмеження) | **бекенд** | 409 «План партії виконано» |
 | Техоперація входить у процес моделі світильника | **бекенд** | 409 |
 | `min_value <= max_value` у формі норм, норма лише для числових характеристик | **інтерфейс і бекенд** | 422 |
+| PDF-інструкція: тип за вмістом (`%PDF-`) і розмір до 30 МБ; модель і техоперація існують | **бекенд** | 422 / 413 / 404 |
 | Значення поза нормою (навіть абсурдно велике) | **ніхто не блокує** | записується, `is_ok = FALSE`, світильник показується проблемним |
 
 ## 9. Що не зберігається в БД
@@ -384,7 +413,7 @@ SELECT setval(pg_get_serial_sequence('tech_characteristics', 'id'),  (SELECT max
 - **Робочі місця.** Таблиці немає.
 - **Журнал дій і користувачі.**
 - **Час із браузера.** Усі часові мітки ставить сервер.
-- **Самі файли.** У БД лише шляхи, файли лежать у `uploads/`.
+- **Самі файли.** У БД лише шляхи: фото — `uploads/photos/`, datasheet моделі — `uploads/datasheets/`, інструкції техоперацій — `uploads/instructions/`.
 
 ## 10. Типові запити
 
@@ -446,6 +475,29 @@ JOIN tech_characteristics c  ON c.id_tech_operation = o.id
 LEFT JOIN product_limits pl  ON pl.id_product = tp.id_product AND pl.id_characteristic = c.id
 WHERE tp.id_product = %s
 ORDER BY tp.position, c.id;
+```
+
+**Зберегти інструкцію (PDF) до техоперації моделі** (один файл на пару; повторне завантаження перезаписує рядок, старий файл видаляється після запису):
+
+```sql
+INSERT INTO tech_operation_instruction (id_product, id_tech_operation, pdf_path)
+VALUES (%s, %s, %s)
+ON CONFLICT (id_product, id_tech_operation)
+DO UPDATE SET pdf_path = EXCLUDED.pdf_path;
+
+-- прибрати інструкцію
+DELETE FROM tech_operation_instruction WHERE id_product = %s AND id_tech_operation = %s;
+```
+
+**Інструкції моделі разом із техпроцесом** (для редактора техпроцесу в адмінці; лише техоперації, що входять у процес):
+
+```sql
+SELECT tp.position, i.id_tech_operation, i.pdf_path
+FROM tech_process tp
+JOIN tech_operation_instruction i
+  ON i.id_product = tp.id_product AND i.id_tech_operation = tp.id_tech_operation
+WHERE tp.id_product = %s
+ORDER BY tp.position;
 ```
 
 **Перша техоперація процесу моделі відкритої партії** (саме вона створює світильники):
@@ -586,6 +638,7 @@ ORDER BY tested_at DESC;
 - Усі багатоетапні записи (нова партія, процес моделі цілком, «Програмування драйвера», фото) виконуються в **одній транзакції**.
 - Видалення моделі, на яку посилаються партії, і партій зі світильниками забороняти (409), а не каскадувати. Видалення світильника каскадує його результати (лише у вікні «База даних», з підтвердженням). Партії не видаляються.
 - Нічого не видаляти й не перестворювати з початкових довідників (розділ 5).
+- **Файли інструкцій.** `tech_operation_instruction.pdf_path` — ім'я файлу в `uploads/instructions/` (Nginx роздає його як `/uploads/instructions/…`). Заміна перезаписує рядок і прибирає старий файл після запису в БД; видалення моделі прибирає її файли інструкцій.
 - `db/init/*.sql` і `*.sh` виконуються лише на порожньому томі. Окремих міграцій немає: зміни схеми вносяться в `01_schema.sql`/`02_reference.sql`, після чого том перестворюється (`docker compose down -v && docker compose up -d --build`).
 - **Файли ініціалізації:** `01_schema.sql` (розділ 4), `02_reference.sql` (розділ 5), `03_roles.sh`, `99_demo.sql` (демо-дані, прибирається до продакшну; знаходить довідники за назвою, а не вгадує id).
 - **Роль для читання.** `03_roles.sh` створює `readonly_user` (пароль зі змінних середовища, звичайний `.sql` їх не бачить) із правом лише `SELECT`, і виконує `ALTER DEFAULT PRIVILEGES`, щоб таблиці, створені пізніше тим самим власником, теж були видимі консолі.
