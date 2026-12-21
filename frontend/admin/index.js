@@ -4,7 +4,7 @@ import { renderCard } from "/shared/card.js?v=order-id";
 import { createProcessEditor } from "./process-editor.js?v=model-instruction";
 import { showMessage, el } from "/shared/ui.js?v=order-terms";
 import { bindEnter } from "/shared/scanner.js";
-import { mountOrders } from "/shared/orders.js?v=order-table";
+import { mountOrders } from "/shared/orders.js?v=defect-events";
 import { showDialog } from "/shared/dialog.js?v=action-order";
 
 // HTTP Basic: браузер сам показує вікно входу при 401.

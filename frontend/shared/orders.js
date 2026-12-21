@@ -9,7 +9,7 @@ function formatCompletion(order) {
 }
 
 export async function mountOrders(panel, { actionHost, getProducts, onOrdersLoaded = () => {} } = {}) {
-  const response = await fetch("/shared/orders-panel.html?v=order-table");
+  const response = await fetch("/shared/orders-panel.html?v=defect-events");
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   panel.innerHTML = await response.text();
 
@@ -46,13 +46,13 @@ export async function mountOrders(panel, { actionHost, getProducts, onOrdersLoad
     box.parentElement.style.setProperty("--order-progress", `${Math.min(progress ?? 0, 1) * 100}%`);
     percent.hidden = !open;
     percent.textContent = open ? formatCompletion(open) : "";
-    percent.title = progress === null ? "План дорівнює нулю" : "Готово від плану";
+    percent.title = progress === null ? "План дорівнює нулю" : "Факт від плану";
     if (!open) {
       box.textContent = "Не встановлено поточного замовлення";
       return;
     }
     box.textContent = `${open.name} (ID ${open.id}) · модель ${open.product_name} · ` +
-      `План ${open.planned_qty} / Хід ${open.started} / Збій ${open.with_defect} / Факт ${open.done}`;
+      `План ${open.planned_qty} / Збій ${open.with_defect} / Факт ${open.done}`;
   }
 
   function renderBatches() {
@@ -60,7 +60,7 @@ export async function mountOrders(panel, { actionHost, getProducts, onOrdersLoad
     const headings = panel.querySelectorAll(".orders-table th");
     tbody.textContent = "";
     for (const b of batches) {
-      const completed = b.done === b.planned_qty;
+      const completed = b.planned_qty > 0 && b.done >= b.planned_qty;
       const tr = document.createElement("tr");
       tr.setAttribute("role", "row");
       tr.classList.toggle("order-completed", completed);
@@ -68,7 +68,6 @@ export async function mountOrders(panel, { actionHost, getProducts, onOrdersLoad
       tr.appendChild(el("td", { text: b.name }));
       tr.appendChild(el("td", { text: b.product_name }));
       tr.appendChild(el("td", { text: String(b.planned_qty) }));
-      tr.appendChild(el("td", { text: String(b.started) }));
       tr.appendChild(el("td", { text: String(b.with_defect) }));
       tr.appendChild(el("td", { text: String(b.done) }));
       tr.appendChild(el("td", { class: "order-note", text: b.notes?.trim() ? b.notes : "—" }));
