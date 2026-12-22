@@ -1,4 +1,4 @@
-import { mountOrders } from "/shared/orders.js?v=order-table";
+import { mountOrders } from "/shared/orders.js?v=defect-events";
 import { showMessage } from "/shared/ui.js?v=order-terms";
 
 async function init() {

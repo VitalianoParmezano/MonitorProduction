@@ -59,6 +59,7 @@ CREATE TABLE batches (
     name        TEXT NOT NULL,
     id_product  BIGINT NOT NULL REFERENCES products(id),
     planned_qty INT NOT NULL CHECK (planned_qty >= 0),
+    defect_count INT NOT NULL DEFAULT 0 CHECK (defect_count >= 0),
     status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
     notes       TEXT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -69,7 +70,7 @@ CREATE UNIQUE INDEX one_open_batch ON batches ((true)) WHERE status = 'open';
 -- 8. Фізичні світильники
 CREATE TABLE units (
     id         BIGSERIAL PRIMARY KEY,
-    barcode    TEXT NOT NULL UNIQUE,
+    barcode    TEXT NOT NULL,
     id_batch   BIGINT NOT NULL REFERENCES batches(id),
     notes      TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -114,13 +115,23 @@ CREATE VIEW unit_progress AS
 SELECT u.id AS id_unit, u.id_batch, b.id_product,
        EXISTS (
            SELECT 1
-           FROM (SELECT tp.id_tech_operation
-                 FROM tech_process tp
-                 WHERE tp.id_product = b.id_product
-                 ORDER BY tp.position DESC
-                 LIMIT 1) last_op
-           JOIN tech_characteristics c ON c.id_tech_operation = last_op.id_tech_operation
-           JOIN results r              ON r.id_characteristic = c.id AND r.id_unit = u.id
+           FROM tech_process tp
+           JOIN tech_characteristics c ON c.id_tech_operation = tp.id_tech_operation
+           WHERE tp.id_product = b.id_product
+       )
+       AND NOT EXISTS (
+           SELECT 1
+           FROM tech_process tp
+           JOIN tech_characteristics c ON c.id_tech_operation = tp.id_tech_operation
+           WHERE tp.id_product = b.id_product
+             AND NOT EXISTS (
+                 SELECT 1 FROM results r
+                 WHERE r.id_unit = u.id AND r.id_characteristic = c.id
+             )
+       )
+       AND NOT EXISTS (
+           SELECT 1 FROM unit_verdicts v
+           WHERE v.id_unit = u.id AND v.is_ok IS FALSE
        ) AS is_done,
        EXISTS (SELECT 1 FROM unit_verdicts v
                WHERE v.id_unit = u.id AND v.is_ok IS FALSE) AS has_defect

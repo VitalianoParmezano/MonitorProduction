@@ -74,7 +74,7 @@
       if (!b) {
         box.textContent = "Замовлення не відкрито";
       } else {
-        box.textContent = `${b.name} (ID ${b.id}): готово ${b.done} / розпочато ${b.started} / план ${b.planned_qty}`;
+        box.textContent = `${b.name} (ID ${b.id}): факт ${b.done} / збоїв ${b.with_defect} / план ${b.planned_qty}`;
       }
     }
 
@@ -121,7 +121,7 @@
       }
       lookupInProgress = true;
       try {
-        await apiGet(`/api/units/${encodeURIComponent(barcode)}`);
+        await apiGet(`/api/units/${encodeURIComponent(barcode)}?id_batch=${info.batch.id}`);
         hideMessage();
         focusValueField();
       } catch (e) {

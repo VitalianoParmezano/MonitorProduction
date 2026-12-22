@@ -67,50 +67,34 @@ def resolve_unit(conn, barcode: str, id_tech_operation: int) -> int:
     """
     barcode = _clean_barcode(barcode)
 
-    row = conn.execute(
-        """
-        SELECT u.id, b.id_product
-        FROM units u
-        JOIN batches b ON b.id = u.id_batch
-        WHERE u.barcode = %s
-        """,
-        (barcode,),
-    ).fetchone()
-
-    if row is not None:
-        unit_id = row["id"]
-        id_product = row["id_product"]
-        in_process = conn.execute(
-            "SELECT 1 FROM tech_process WHERE id_product = %s AND id_tech_operation = %s",
-            (id_product, id_tech_operation),
-        ).fetchone()
-        if in_process is None:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Техоперація «{_operation_name(conn, id_tech_operation)}» "
-                    f"не передбачена техпроцесом моделі «{_product_name(conn, id_product)}»"
-                ),
-            )
-        return unit_id
-
-    # Світильника немає: створити можна лише першою техоперацією відкритої партії
-    # і лише поки в партії не вичерпано план. Рядок партії блокуємо (FOR UPDATE),
-    # щоб два одночасні скани на різних станціях не перевищили план.
+    # Беремо поточне замовлення і шукаємо штрихкод саме в ньому.
     batch = conn.execute(
         "SELECT id, id_product, planned_qty FROM batches WHERE status = 'open' FOR UPDATE"
     ).fetchone()
     if batch is None:
         raise HTTPException(status_code=409, detail="Немає відкритої партії")
 
-    # Лічильник читаємо окремим запитом після блокування: він бачить світильники,
-    # які щойно додав інший оператор, тож «Хід» ніколи не перевищить «План».
-    started = conn.execute(
-        "SELECT count(*) AS n FROM units WHERE id_batch = %s", (batch["id"],)
-    ).fetchone()["n"]
-    if is_plan_full(batch["planned_qty"], started):
-        raise HTTPException(status_code=409, detail=PLAN_FULL_DETAIL)
+    in_process = conn.execute(
+        "SELECT 1 FROM tech_process WHERE id_product = %s AND id_tech_operation = %s",
+        (batch["id_product"], id_tech_operation),
+    ).fetchone()
+    if in_process is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Техоперація «{_operation_name(conn, id_tech_operation)}» "
+                f"не передбачена техпроцесом моделі «{_product_name(conn, batch['id_product'])}»"
+            ),
+        )
 
+    unit = conn.execute(
+        "SELECT id FROM units WHERE id_batch = %s AND barcode = %s",
+        (batch["id"], barcode),
+    ).fetchone()
+    if unit is not None:
+        return unit["id"]
+
+    # Якщо штрихкоду ще немає в цьому замовленні, створити його можна на першому етапі.
     first = conn.execute(
         "SELECT id_tech_operation FROM tech_process WHERE id_product = %s ORDER BY position LIMIT 1",
         (batch["id_product"],),
@@ -119,6 +103,11 @@ def resolve_unit(conn, barcode: str, id_tech_operation: int) -> int:
         raise HTTPException(status_code=409, detail="Немає відкритої партії")
     if first["id_tech_operation"] != id_tech_operation:
         raise HTTPException(status_code=404, detail="Штрихкод не знайдено")
+    started = conn.execute(
+        "SELECT count(*) AS n FROM units WHERE id_batch = %s", (batch["id"],)
+    ).fetchone()["n"]
+    if is_plan_full(batch["planned_qty"], started):
+        raise HTTPException(status_code=409, detail=PLAN_FULL_DETAIL)
 
     return conn.execute(
         "INSERT INTO units (barcode, id_batch) VALUES (%s, %s) RETURNING id",
@@ -148,14 +137,35 @@ def close_batch_if_finished(conn, unit_id: int) -> bool:
         """,
         (unit_id,),
     ).fetchone()
-    if row is None or not is_plan_full(row["planned_qty"], row["started"]):
-        return False
-    if row["done"] < row["planned_qty"]:
+    if row is None or row["planned_qty"] <= 0 or row["done"] != row["planned_qty"]:
         return False
     conn.execute(
         "UPDATE batches SET status = 'closed' WHERE id = %s AND status = 'open'", (row["id"],)
     )
     return True
+
+
+def has_defect_event(conn, unit_id: int, id_tech_operation: int, characteristic_ids: list[int]) -> bool:
+    """Чи має поточне збереження хоча б один числовий результат поза нормою."""
+    if not characteristic_ids:
+        return False
+    return conn.execute(
+        """SELECT EXISTS (
+               SELECT 1 FROM unit_verdicts
+               WHERE id_unit = %s AND id_tech_operation = %s
+                 AND id_characteristic = ANY(%s) AND is_ok IS FALSE
+           ) AS failed""",
+        (unit_id, id_tech_operation, characteristic_ids),
+    ).fetchone()["failed"]
+
+
+def increment_batch_defect_count(conn, unit_id: int) -> None:
+    """Зарахувати один випадок збою у відповідному замовленні."""
+    conn.execute(
+        """UPDATE batches b SET defect_count = defect_count + 1
+           FROM units u WHERE u.id = %s AND b.id = u.id_batch""",
+        (unit_id,),
+    )
 
 
 def record_operation(conn, barcode: str, id_tech_operation: int, values: list) -> int:
@@ -235,6 +245,14 @@ def record_operation(conn, barcode: str, id_tech_operation: int, values: list) -
                 """,
                 (unit_id, cid, txt),
             )
+
+    numeric_ids = [
+        value["id_characteristic"]
+        for value in values
+        if value.get("value_number") is not None
+    ]
+    if has_defect_event(conn, unit_id, id_tech_operation, numeric_ids):
+        increment_batch_defect_count(conn, unit_id)
 
     # План виконано і всі світильники партії готові — замовлення закривається саме.
     close_batch_if_finished(conn, unit_id)

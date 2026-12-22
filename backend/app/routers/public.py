@@ -45,7 +45,9 @@ SELECT u.id, u.barcode, u.notes, u.created_at,
 FROM units u
 JOIN batches b  ON b.id = u.id_batch
 JOIN products p ON p.id = b.id_product
-WHERE u.barcode = %s
+WHERE u.barcode = %s AND (%s::BIGINT IS NULL OR u.id_batch = %s)
+ORDER BY u.id DESC
+LIMIT 1
 """
 
 CARD_PROCESS_QUERY = """
@@ -107,9 +109,9 @@ def _extra_dict(r) -> dict:
     return d
 
 
-def _card(barcode: str) -> dict:
+def _card(barcode: str, id_batch: int | None = None) -> dict:
     """Повна картка світильника за штрихкодом (формат розділу 7 README)."""
-    row = db.fetch_one(CARD_HEADER_QUERY, (barcode,))
+    row = db.fetch_one(CARD_HEADER_QUERY, (barcode, id_batch, id_batch))
     if row is None:
         raise HTTPException(status_code=404, detail="Штрихкод не знайдено")
 
@@ -150,10 +152,9 @@ def _card(barcode: str) -> dict:
 
 BATCH_PROGRESS_SELECT = """
 SELECT b.id, b.name, b.id_product, p.name AS product_name,
-       b.planned_qty, b.status, b.notes, b.created_at,
+       b.planned_qty, b.defect_count, b.status, b.notes, b.created_at,
        count(u.id) AS started,
-       count(*) FILTER (WHERE up.is_done) AS done,
-       count(*) FILTER (WHERE up.has_defect) AS with_defect
+       count(*) FILTER (WHERE up.is_done) AS done
 FROM batches b
 JOIN products p ON p.id = b.id_product
 LEFT JOIN units u ON u.id_batch = b.id
@@ -173,7 +174,7 @@ def _batch_summary(row) -> dict:
         "created_at": _iso(row["created_at"]),
         "started": row["started"],
         "done": row["done"],
-        "with_defect": row["with_defect"],
+        "with_defect": row["defect_count"],
         # План вичерпано: новий світильник не створиться (правило в results.py).
         # Прапорець віддаємо фронтенду, щоб він не рахував це правило сам.
         "is_plan_full": results.is_plan_full(row["planned_qty"], row["started"]),
@@ -331,8 +332,8 @@ def current_batch():
 # --- Картка світильника ---
 
 @router.get("/api/units/{barcode}")
-def get_unit(barcode: str):
-    return _card(barcode)
+def get_unit(barcode: str, id_batch: int | None = None):
+    return _card(barcode, id_batch)
 
 
 @router.patch("/api/units/{barcode}")
@@ -385,13 +386,15 @@ def z2m_sensors(group: str):
 def post_results(body: ResultsBody):
     with db.get_pool().connection() as conn:
         with conn.transaction():
-            results.record_operation(
+            unit_id = results.record_operation(
                 conn,
                 body.barcode,
                 body.id_tech_operation,
                 [v.model_dump() for v in body.values],
             )
-    return _card(body.barcode.strip())
+            row = conn.execute("SELECT id_batch FROM units WHERE id = %s", (unit_id,)).fetchone()
+            id_batch = row["id_batch"]
+    return _card(body.barcode.strip(), id_batch)
 
 
 @router.post("/api/results/photo")
@@ -429,6 +432,8 @@ async def post_photo(
         with db.get_pool().connection() as conn:
             with conn.transaction():
                 unit_id = results.resolve_unit(conn, barcode, id_tech_operation)
+                unit_row = conn.execute("SELECT id_batch FROM units WHERE id = %s", (unit_id,)).fetchone()
+                id_batch = unit_row["id_batch"]
                 old = conn.execute(
                     "SELECT value_text FROM results WHERE id_unit = %s AND id_characteristic = %s",
                     (unit_id, id_characteristic),
@@ -437,6 +442,8 @@ async def post_photo(
                 results.write_photo_result(conn, unit_id, id_characteristic, filename)
                 if electrical:
                     results.write_electrical_values(conn, unit_id, id_tech_operation, electrical)
+                    if results.has_defect_event(conn, unit_id, id_tech_operation, list(electrical)):
+                        results.increment_batch_defect_count(conn, unit_id)
                 # Фото останньої техоперації робить світильник готовим: якщо план
                 # виконано, партія закривається сама (розділ 5 README).
                 results.close_batch_if_finished(conn, unit_id)
@@ -453,4 +460,4 @@ async def post_photo(
         except FileNotFoundError:
             pass
 
-    return _card(barcode.strip())
+    return _card(barcode.strip(), id_batch)
